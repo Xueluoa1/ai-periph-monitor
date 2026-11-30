@@ -94,6 +94,8 @@ _add(0x2DC8, 'eightbitdo_bt', {
     0x6003: '八位堂 Pro 2 蓝牙手柄', 0x6006: '八位堂 Pro 2 蓝牙手柄',
 })
 _add(0x2DC8, 'eightbitdo_pro3', {0x6009: '八位堂 Pro 3 蓝牙手柄'})
+SWITCH_PRO_ID = (0x057E, 0x2009)
+_add(0x057E, 'switch_pro_bt', {0x2009: 'Nintendo Switch Pro Controller 兼容手柄'})
 _add(0x03F0, 'hyperx_alpha2', {0x08BE: 'HyperX Cloud Alpha 2 Wireless 耳机'})
 _add(0x1038, 'nova5', {0x2269: '赛睿 Arctis Nova 3P Wireless 耳机',
                       0x226D: '赛睿 Arctis Nova 3X Wireless 耳机'})
@@ -150,6 +152,10 @@ def profile_for(iface):
     return CATALOG.get((iface.vid, iface.pid))
 
 
+def passive_gamepad(protocol):
+    return protocol in ('eightbitdo_bt', 'eightbitdo_pro3', 'switch_pro_bt')
+
+
 def matches(iface):
     p = profile_for(iface)
     if p is None:
@@ -163,9 +169,12 @@ def matches(iface):
     if p.protocol in ('rog_harpe2', 'rog_pelta'):
         page_expected = 0xFF01 if p.protocol == 'rog_harpe2' else 0xFF00
         return (page, usage, inp, out) == (page_expected, 1, 64, 64)
-    if p.protocol.startswith('eightbitdo'):
+    if passive_gamepad(p.protocol):
         path = iface.path.lower()
         bluetooth = 'vid&' in path or '{00001124-0000-1000-8000-00805f9b34fb}' in path or 'bthle' in path
+        if p.protocol == 'switch_pro_bt':
+            return (bluetooth and (page, usage) == (1, 5) and inp in (49, 64)
+                    and (iface.product or '').casefold() == 'pro controller')
         return bluetooth and page == 1 and usage in (4, 5) and 15 <= inp <= 128
     if p.protocol == 'betop_kp_plain':
         return page in (0xFF00, 0x00FF) and usage == 3 and inp == out == 64
@@ -233,6 +242,10 @@ def decode(protocol, raw):
             status = {0: 'discharging', 1: 'charging'}.get(r[4] & 15, 'unknown')
             return _percentage(r[2], status)
         return None
+    if protocol == 'switch_pro_bt':
+        if len(r) not in (49, 64) or r[0] != 0x30 or not any(r[1:49]):
+            return None
+        return _steps(r[2] >> 5, 'charging' if r[2] & 0x10 else 'discharging')
     if protocol.startswith('eightbitdo'):
         rid = 4 if protocol == 'eightbitdo_pro3' else 1
         if len(r) >= 15 and r[0] == rid and 1 <= (r[14] & 127) <= 100:
@@ -403,7 +416,7 @@ def query(dev, iface):
             except OSError:
                 pass  # A failed independent status query cannot erase battery.
         return replace(result, raw=raw)
-    if protocol.startswith('eightbitdo'):
+    if passive_gamepad(protocol):
         # Never GET_FEATURE 06: that READ switches input mode on older pads.
         deadline = time.monotonic() + 0.6
         for _ in range(16):
@@ -412,7 +425,7 @@ def query(dev, iface):
             raw = dev.read_input(timeout_ms=50, length=iface.input_len)
             result = parse(raw)
             if result is not None:
-                return replace(result, raw=bytes(raw))
+                return result  # Ordinary gamepad reports also contain buttons and axes.
         return None
     if protocol == 'sony_inzone':
         packet, tid = sony.request()
@@ -465,7 +478,7 @@ def read(iface, result_type):
     if profile is None:
         return None
     extra = {'model_name': profile.name, 'connection': '2.4G', 'hardware_verified': False}
-    passive = profile.protocol.startswith('eightbitdo')
+    passive = passive_gamepad(profile.protocol)
     if passive:
         extra['connection'] = '蓝牙'
     source = f'{profile.protocol} 无线电量协议'

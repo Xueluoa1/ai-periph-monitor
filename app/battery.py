@@ -1767,7 +1767,18 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
             if d.vid == 0x0B05 and d.pid in rog_pages
             and d.usage_page not in (0, rog_pages[d.pid]))
     peripheral.prune_listeners(all_ifaces)
-    candidates = [d for d in all_ifaces if _is_candidate_interface(d, specs)]
+    # This Bluetooth controller belongs on its physical Windows Bluetooth card.
+    # A shared VID/PID or a product name cannot distinguish two identical pads.
+    switch_interfaces = {}
+    candidates = []
+    for iface in all_ifaces:
+        if (iface.vid, iface.pid) == receivers.SWITCH_PRO_ID:
+            if include_bt and receivers.matches(iface):
+                parts = iface.path.removeprefix('\\\\?\\').split('#')
+                if len(parts) == 4 and parts[0].upper() == 'HID':
+                    switch_interfaces['\\'.join(parts[:3]).upper()] = iface
+        elif _is_candidate_interface(iface, specs):
+            candidates.append(iface)
     # Hyzen's vendor driver excludes its dongle while the cable is connected.
     if any((d.vid, d.pid) == (0x388D, 0x0024) for d in all_ifaces):
         candidates = [d for d in candidates if (d.vid, d.pid) != (0x388D, 0x0025)]
@@ -1905,11 +1916,14 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
     if include_bt:
         try:
             import bt_battery as bb
-            for bdev in bb.connected_devices(presence=presence):
+            hid_containers = dict.fromkeys(switch_interfaces, '')
+            options = {'hid_containers': hid_containers} if hid_containers else {}
+            connected = bb.connected_devices(presence=presence, **options)
+            for bdev in connected:
                 key = f"BT:{bdev.instance_id}"
                 bt_title = custom_models.get(key) or custom_models.get(f"BT:{bdev.source_instance_id}") or bdev.name
                 speaker = any(word in bdev.name.casefold() for word in ('tribit', 'speaker', '音箱', '音响'))
-                readings.append(DiscoveredReading(
+                row = DiscoveredReading(
                     key=key,
                     title=bt_title,
                     subtitle="蓝牙音箱" if speaker else "蓝牙耳机" if bdev.headset else "蓝牙无线连接",
@@ -1918,7 +1932,19 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
                     detail=bdev.reason,
                     error=bdev.reason if bdev.battery is None else '',
                     is_headset=bdev.headset and not speaker,
-                ))
+                )
+                if hid_containers and bdev.container_id and (bdev.battery is None or bdev.cached):
+                    for iid, container in hid_containers.items():
+                        if container == bdev.container_id:
+                            result = receivers.read(switch_interfaces[iid], BatteryResult)
+                            if result and result.ok:
+                                row.level = None
+                                row.level_label = result.extra['level_label']
+                                row.status = result.status_text
+                                row.detail = result.source
+                                row.error = ''
+                                break
+                readings.append(row)
         except Exception as exc:
             if presence is not None:
                 presence['bt_error'] = f'蓝牙连接状态读取失败：{exc}'

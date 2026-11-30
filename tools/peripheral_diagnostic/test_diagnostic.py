@@ -23,6 +23,25 @@ def iface(**kwargs):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_switch_log_exports_only_battery_fields(self):
+        d = iface(vid=0x057e, pid=0x2009, product='Pro Controller', usage_page=1, usage=5,
+                  feature_len=0, path='hid#vid&0002057e_pid&2009#bt')
+        self.assertTrue(m.should_probe_interface(vars(d), False, set()))
+        raw = bytes.fromhex('302a60778899123456789abc').ljust(64, b'\0')
+        dev, emit = Mock(), Mock()
+        def read_input(**kwargs):
+            dev.trace('transport_rx', method='input', hex=raw.hex())
+            return raw
+        dev.read_input.side_effect = read_input
+        result = probes.run_interface_probes(dev, d, emit)
+        value = result['capabilities']['battery']
+        self.assertEqual((value['level_percent'], value['level_label']), (None, '3/4 档'))
+        self.assertNotIn(raw.hex(), repr(emit.call_args_list))
+        dev.write_output.assert_not_called()
+        dev.set_feature_report.assert_not_called()
+        d.path = 'hid#vid_057e&pid_2009#usb'
+        self.assertFalse(m.should_probe_interface(vars(d), True, set()))
+
     def test_a9_dpi_worker_has_time_for_all_eight_slow_replies(self):
         record = vars(iface(vid=0x373B, pid=0x1279, usage_page=0xFF02, usage=2,
                             input_len=17, output_len=17, should_probe=True))

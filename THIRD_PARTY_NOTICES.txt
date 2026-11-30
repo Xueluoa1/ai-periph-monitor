@@ -133,3 +133,5 @@ Actual interface descriptors checked against user diagnostic run fa0303ce.
 2026-11-22 and 2026-11-24 protocol references: HECATE Pulse, Rapoo software research, Wireless-Device-Battery-Monitor, Barracuda X RACE research, 2.4G-Battery-Check, ATK HUB and OpenMouse. Device IDs and packet facts were independently implemented. See docs/适配说明-20261122.md and docs/适配说明-20261124.md for source URLs and verification limits.
 
 2026-11-26 wireless protocol references include Incott receiver research, E HUB, GLW, ATK HUB and Machenike drivers. See docs/适配说明-20261126.md for sources and validation details.
+
+2026-11-30: Protocol references include the LEOBOG ONE device table, Rapoo model data, RK R75 Pro receiver research and the Linux hid-nintendo report format. See docs/适配说明-20261130.md for exact references and verification limits.

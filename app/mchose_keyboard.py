@@ -20,6 +20,8 @@ HOLA_SIGNATURE = bytes.fromhex('0300000001a701000000')
 HOLA_NAME = '阿斯盾 AUSDOM Hola87 Pro 键盘'
 HP_GT98_SIGNATURE = bytes.fromhex('03000000033c01000000')
 HP_GT98_NAME = '惠普 HP GT98 键盘'
+HI75C_PRO_PSD = bytes.fromhex('0300000000a3')
+HI75C_PRO_NAME = 'LEOBOG Hi75C Pro 键盘'
 
 
 def read_signature(dev):
@@ -51,6 +53,10 @@ def identify(dev, d):
         models.update(transport.SIGNATURES)
         models[HOLA_SIGNATURE] = HOLA_NAME
         models[HP_GT98_SIGNATURE] = HP_GT98_NAME
+        # LEOBOG ONE's six-byte Psd, optionally followed by the receiver's
+        # extended keyboard identity trailer seen on this firmware family.
+        models[HI75C_PRO_PSD] = HI75C_PRO_NAME
+        models[HI75C_PRO_PSD + b'\x01\0\0\0'] = HI75C_PRO_NAME
     name = models.get(signature)
     if name is None:
         raise ValueError('未收录的键盘型号签名：'+signature.hex())
@@ -71,5 +77,11 @@ def read(dev, d):
         return None, raw  # Existing firmware uses an all-zero response when asleep.
     if identify(dev, d)[0] != signature:
         raise ValueError('查询期间键盘配对型号已变化')
-    status = 'full' if raw[1]&1 else 'charging' if raw[1]&0x10 else 'discharging'
+    if signature == HOLA_SIGNATURE:
+        # Confirmed while unplugged at 70%: both status reports carried 01.
+        status = 'charging' if raw[1] & 0x10 else 'discharging'
+    elif name == HI75C_PRO_NAME:
+        status = 'unknown'  # The model table does not document the charge flags.
+    else:
+        status = 'full' if raw[1]&1 else 'charging' if raw[1]&0x10 else 'discharging'
     return (raw[0], status, name), raw

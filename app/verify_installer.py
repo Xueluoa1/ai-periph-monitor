@@ -56,8 +56,7 @@ class InstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as target, ExitStack() as stack:
             stack.enter_context(patch.object(installer, 'install_dir', return_value=target))
             stack.enter_context(patch.object(installer.tc, 'is_frozen', return_value=True))
-            for name in ('post_to_tray', 'stop_widget_app', 'is_tray_running', 'is_widget_running'):
-                stack.enter_context(patch.object(installer.tc, name, return_value=False))
+            stack.enter_context(patch.object(installer, 'stop_background_apps'))
             stack.enter_context(patch('time.sleep'))
             stack.enter_context(patch.object(installer.shutil, 'copy2', side_effect=PermissionError('locked')))
             shortcut = stack.enter_context(patch.object(installer.win_shell, 'create_shortcut'))

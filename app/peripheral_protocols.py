@@ -38,6 +38,8 @@ CATALOG = {
     (0x35BB, 0xA00B): Profile('hecate_g5', log_devices.HECATE_NAME),
     (0x35BB, 0xA22D): Profile('hecate_g4', log_devices.HECATE_G4_NAME),
     (0x24AE, 0x1464): Profile('rapoo_v2', log_devices.RAPOO_NAME),
+    (0x24AE, 0x1460): Profile('rapoo_v2', log_devices.RAPOO_MODELS[0x1460]),
+    log_devices.RK_R75_RECEIVER: Profile('sonix_keyboard', log_devices.RK_R75_NAME),
     (0x05AC, 0x024F): Profile('sonix_keyboard', log_devices.SONIX_NAME),
     (0x1A2C, 0x8FFF): Profile('ajazz_ak820', ak820.MODEL),
     (0x320F, 0x221D): Profile('delux_m618xsd', m618.MODEL),
@@ -72,6 +74,9 @@ for _pid in (0xFEF8, 0xFEF9, 0xFEFA, 0xFEFC, 0xFEFD, 0xFEFE):
 
 
 def profile_for(iface):
+    if ((iface.vid, iface.pid) == log_devices.RK_R75_RECEIVER
+            and (getattr(iface, 'product', '') or '').strip().casefold() != 'rk2.4g dongle'):
+        return None
     if (iface.vid, iface.pid) == (0x3837, 0x3033) and not mchose_glw.is_g75_product(iface):
         return None
     return CATALOG.get((iface.vid, iface.pid))
@@ -123,11 +128,11 @@ def matches_interface(iface):
     return False
 
 
-def decode(protocol, raw, *, command=0x10, sequence=0, descriptor=''):
+def decode(protocol, raw, *, command=0x10, sequence=0, descriptor='', receiver_pid=None):
     """Return (percentage, status, model override), or None for unrelated data."""
     r = bytes(raw or b'')
     if protocol in ('hecate_g5','hecate_g4','rapoo_v2','sonix_keyboard'):
-        return log_devices.decode(protocol,r)
+        return log_devices.decode(protocol,r,receiver_pid=receiver_pid)
     if protocol == 'weisheng_keyboard':return wk.decode(r)
     value, status, model = None, 'unknown', ''
     if protocol == 'dareu' and len(r) == 17 and r[:2] == b'\x08\x04':
@@ -306,7 +311,7 @@ class _Listener:
                     started = time.monotonic()
                     raw = dev.read_input(timeout_ms=300, length=self.iface.input_len,
                                          stop_flag=self.stop.is_set)
-                    parsed = decode(self.protocol, raw, descriptor=descriptor)
+                    parsed = decode(self.protocol, raw, descriptor=descriptor, receiver_pid=self.iface.pid)
                     if parsed:
                         self.latest = (parsed, raw, time.monotonic())
                         self.ready.set()

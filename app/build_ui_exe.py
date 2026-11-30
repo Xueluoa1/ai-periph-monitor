@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from app_version import VERSION
 
 
 def build(output_dir=None):
@@ -38,7 +39,7 @@ def build(output_dir=None):
     log_text = log_path.read_text(encoding='utf8', errors='replace')
     if 'tkinter installation is broken' in log_text or "'pyi_rth__tkinter.py'" not in log_text:
         raise RuntimeError(f'Tcl/Tk was not bundled. See {log_path}')
-    target = output/'无线外设电量监视器-v1.0.2.exe'
+    target = output/f'无线外设电量监视器-v{VERSION}.exe'
     shutil.copy2(stage/'dist'/'DeviceBatteryViewerUI.exe', target)
     print(target)
     return target

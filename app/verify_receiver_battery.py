@@ -28,6 +28,7 @@ def iface(vid, pid, protocol=None):
         'betop_kp_plain': (0x00FF, 3, 64, 64, 0),
         'eightbitdo_bt': (1, 5, 64, 0, 64),
         'eightbitdo_pro3': (1, 5, 64, 0, 64),
+        'switch_pro_bt': (1, 5, 64, 64, 0),
         'hyperx_alpha2': (0xFF13, 0xFF00, 64, 64, 0),
         'sony_inzone': (0xFF04, 2 if pid == 0x0EBF else 1, 64, 64, 0),
         'flydigi_apex5': (0xFFA0, 1, 64, 32, 0),
@@ -36,7 +37,9 @@ def iface(vid, pid, protocol=None):
     return SimpleNamespace(vid=vid, pid=pid, usage_page=page, usage=usage,
                            input_len=inp, output_len=out, feature_len=feature,
                            path=('hid#vid&00022dc8_pid&6009#bluetooth' if protocol.startswith('eightbitdo')
-                                 else 'test&mi_04#vendor'), product='BTP-KP20EB', manufacturer='',
+                                 else 'hid#vid&0002057e_pid&2009#bt' if protocol == 'switch_pro_bt'
+                                 else 'test&mi_04#vendor'),
+                           product='Pro Controller' if protocol == 'switch_pro_bt' else 'BTP-KP20EB', manufacturer='',
                            reserved=False, vid_pid=f'{vid:04X}:{pid:04X}')
 
 

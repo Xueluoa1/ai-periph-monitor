@@ -185,7 +185,7 @@ def _read_container(hdev, info):
     return str(ident) if ident.int else ''
 
 
-def list_bluetooth_devices() -> list[BluetoothDevice]:
+def list_bluetooth_devices(*, hid_containers=None) -> list[BluetoothDevice]:
     """列出所有蓝牙相关设备（含经典蓝牙 BTHENUM 与低功耗蓝牙 BTHLE）及其电量。"""
     found: dict[str, BluetoothDevice] = {}
     attempts = (
@@ -216,6 +216,8 @@ def list_bluetooth_devices() -> list[BluetoothDevice]:
                 index += 1
                 iid = _instance_id(hdev, info)
                 up = iid.upper()
+                if hid_containers and up in hid_containers and not hid_containers[up]:
+                    hid_containers[up] = _read_container(hdev, info)
                 if not (up.startswith("BTHENUM\\") or up.startswith("BTHLE\\")) or iid in found:
                     continue
                 name = _device_string(hdev, info, SPDRP_FRIENDLYNAME)
@@ -289,9 +291,10 @@ def group_devices(devices,connected_only=True):
     return sorted(result,key=lambda d:(d.name.casefold(),d.instance_id))
 
 
-def connected_devices(presence=None):
+def connected_devices(presence=None, *, hid_containers=None):
     """Include connected devices without battery data so they do not disappear."""
-    devices = group_devices(list_bluetooth_devices(), connected_only=False)
+    nodes = list_bluetooth_devices(hid_containers=hid_containers) if hid_containers else list_bluetooth_devices()
+    devices = group_devices(nodes, connected_only=False)
     if presence is not None:
         presence['bt_unknown'] = {f'BT:{d.instance_id}' for d in devices if d.connected is None}
     return [d for d in devices if d.connected is True]

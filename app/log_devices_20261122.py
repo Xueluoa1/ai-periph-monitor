@@ -5,6 +5,9 @@ Protocol facts and hardware limitations: 适配说明-20261122.md.
 import time
 
 RAPOO_NAME = '雷柏 Rapoo VT3S V2 鼠标'
+RAPOO_MODELS = {0x1464: RAPOO_NAME, 0x1460: '雷柏 Rapoo VT7 V2 鼠标'}
+RK_R75_NAME = 'RK R75 Pro 键盘'
+RK_R75_RECEIVER = (0x342D, 0xE487)
 HECATE_NAME = '漫步者 HECATE G5 Max 无线耳机'
 HECATE_G4_NAME = '漫步者 HECATE G4 MAX 底座版耳机'
 SONIX_NAME = 'SONiX 2.4G 无线键盘（共用接收器）'
@@ -13,27 +16,32 @@ SONIX_NAME = 'SONiX 2.4G 无线键盘（共用接收器）'
 def matches(d, protocol):
     shape = (d.usage_page, d.usage, d.input_len, d.output_len)
     if protocol == 'rapoo_v2':
-        return (d.vid,d.pid) == (0x24AE,0x1464) and shape == (0xFF00,2,19,19)
+        return d.vid == 0x24AE and d.pid in RAPOO_MODELS and shape == (0xFF00,2,19,19)
     if protocol in ('hecate_g5','hecate_g4'):
         # RID 02, D0 and ED have identical sizes/usages but separate collections.
         pid,col = (0xA00B,'mi_03&col03') if protocol=='hecate_g5' else (0xA22D,'mi_03&col02')
         return ((d.vid,d.pid) == (0x35BB,pid) and shape == (0xFF02,2,64,64)
                 and col in d.path.lower())
     if protocol == 'sonix_keyboard':
+        if (d.vid, d.pid) == RK_R75_RECEIVER:
+            return ((getattr(d, 'product', '') or '').strip().casefold() == 'rk2.4g dongle'
+                    and shape == (0xFF60, 0x61, 33, 33) and 'mi_02' in d.path.lower())
         return ((d.vid,d.pid) == (0x05AC,0x024F) and shape == (0xFF60,0x61,33,33)
                 and 'mi_03' in d.path.lower())
     return False
 
 
-def decode(protocol, raw):
+def decode(protocol, raw, *, receiver_pid=None):
     r=bytes(raw or b'')
     if protocol == 'rapoo_v2':
-        if (len(r)!=19 or r[0]!=7 or r[1]&15 not in (0,1,2) or r[7] not in (0,1,2)
-                or r[8]>100 or int.from_bytes(r[13:15],'little') not in (0x1464,0x4664)):
+        pid = 0x1464 if receiver_pid is None else receiver_pid
+        if (pid not in RAPOO_MODELS or len(r)!=19 or r[0]!=7 or r[1]&15 not in (0,1,2)
+                or r[7] not in (0,1,2) or r[8]>100
+                or int.from_bytes(r[13:15],'little') not in (pid, pid + 0x3200)):
             return None
         # Firmware sources disagree on flag 0 semantics. Preserve a valid level,
         # but do not invent charging/discharging until a local capture confirms it.
-        return r[8], 'unknown', RAPOO_NAME
+        return r[8], 'unknown', RAPOO_MODELS[pid]
     if protocol in ('hecate_g5','hecate_g4'):
         if (len(r)!=64 or r[:3]!=b'\xd0\x35\xbb' or not 7<=r[3]<=60
                 or r[4]!=0 or r[5]!=1 or r[6]>100 or r[7] not in (0,1)):
@@ -42,7 +50,7 @@ def decode(protocol, raw):
     if protocol == 'sonix_keyboard':
         if len(r)!=33 or r[:4]!=b'\0\x20\x01\0' or not 1<=r[4]<=100:
             return None  # This protocol reports 0 when the wireless keyboard is off.
-        return r[4], 'unknown', SONIX_NAME
+        return r[4], 'unknown', RK_R75_NAME if receiver_pid == RK_R75_RECEIVER[1] else SONIX_NAME
     return None
 
 
@@ -65,6 +73,6 @@ def read(dev,d,protocol):
     deadline=time.monotonic()+(10 if protocol=='rapoo_v2' else 1.2)
     while time.monotonic()<deadline:
         raw=dev.read_input(timeout_ms=100,length=d.input_len)
-        parsed=decode(protocol,raw)
+        parsed=decode(protocol,raw,receiver_pid=d.pid)
         if parsed:return parsed,bytes(raw)
     return None,b''

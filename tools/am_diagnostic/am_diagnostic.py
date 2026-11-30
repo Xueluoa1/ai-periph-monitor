@@ -19,6 +19,9 @@ import tempfile
 import time
 import zipfile
 
+if not getattr(sys, 'frozen', False):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'app'))
+
 VERSION = '1.1'
 MODELS = {
     (0x0E8D, 0x0880): ('AM Infinity .97', 'am35', 'usb'),

@@ -1,7 +1,7 @@
 import ctypes
 import unittest
 from unittest.mock import Mock,patch
-import hid_evidence as e
+from peripheral_diagnostic import hid_evidence as e
 import hid_win as hw
 import protocol_probes as probes
 from test_diagnostic import iface

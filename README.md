@@ -2,7 +2,7 @@
 
 Windows 无线外设电量监测与配置工具，提供主界面、任务栏数字电量、桌面挂件和低电量提醒。针对已适配设备提供 DPI、回报率和部分灯光配置；另附独立的多品牌 HID 诊断工具。
 
-当前主程序 **v1.0.2**，诊断工具 **v1.5.0**，构建日期 **2026-11-26**，构建标识 `20261126-wireless-logs`。早期 v26–v34 是历史开发编号，不是比 v1.0.2 更新的正式版本。
+当前发布为主程序 **v1.0.3**、诊断工具 **v1.5.0**，诊断构建标识 `20261130-wireless-logs`。已修复阿斯盾 Hola87 Pro 误报充满，增加雷柏 VT7 V2、LEOBOG Hi75C Pro、RK R75 Pro 和蓝牙 Pro Controller 电量读取。[各型号验证情况](docs/适配说明-20261130.md)
 
 
 **作者：雪落a · B站 ID：雪落a77 · 个人站：https://xueluo.online**
@@ -28,7 +28,7 @@ Windows 无线外设电量监测与配置工具，提供主界面、任务栏数
 
 ## 下载与运行
 
-可在 [GitHub Releases](https://github.com/Xueluoa1/ai-periph-monitor/releases) 下载主程序便携包 `ai-periph-monitor-v1.0.2-portable.zip`，解压后运行其中的 `无线外设电量监视器-v1.0.2.exe`，无需安装 Python；也提供独立单文件 `ai-periph-monitor-v1.0.2.exe`，下载后直接运行。诊断工具单独下载便携包 `peripheral-diagnostic-v1.5-portable.zip`（解压后为 `多品牌外设诊断工具-v1.5.exe`）或独立单文件 `peripheral-diagnostic-v1.5.exe`。
+可在 [GitHub Releases](https://github.com/Xueluoa1/ai-periph-monitor/releases) 下载主程序便携包 `ai-periph-monitor-v1.0.3-portable.zip`，解压后运行其中的 `无线外设电量监视器-v1.0.3.exe`，无需安装 Python；也提供独立单文件 `ai-periph-monitor-v1.0.3.exe`，下载后直接运行。诊断工具单独下载便携包 `peripheral-diagnostic-v1.5-portable.zip`（解压后为 `多品牌外设诊断工具-v1.5.exe`）或独立单文件 `peripheral-diagnostic-v1.5.exe`。
 
 - 默认启动主界面和托盘；托盘、挂件及设备设置可在界面中管理。
 - `--ui` 打开主界面；`--tray` 启动托盘；`--widget` 启动挂件。

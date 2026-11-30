@@ -13,21 +13,27 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
+import ctypes
+from ctypes import wintypes
+import errno
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import time
 import winreg
 
 import tray_common as tc
 import win_icon
 import win_shell
+from app_version import VERSION as DISPLAY_VERSION
 
 APP_ID = "DeviceBatteryViewer"
-DISPLAY_NAME = "2.4G 无线外设电量监视器 (ATK/ROG/怒喵多品牌版)"
-DISPLAY_VERSION = "1.0.2"
-PUBLISHER = "2.4G-Battery-Viewer"
+DISPLAY_NAME = "无线外设电量监视器"
+PUBLISHER = "雪落a"
 SHORTCUT_NAME = "无线外设电量监视器.lnk"
 UNINSTALL_REG_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}"
 
@@ -61,11 +67,15 @@ def copy_source_distribution(source_dir: str, destination_dir: str) -> list[str]
     files = source_install_files(source_dir)
     copied = []
     for path in files:
-        shutil.copy2(path, Path(destination_dir) / path.name)
+        destination = Path(destination_dir) / path.name
+        if path.name in USER_FILES and destination.exists():
+            continue
+        shutil.copy2(path, destination)
         copied.append(path.name)
     for name in SOURCE_ASSET_DIRS:
         shutil.copytree(Path(source_dir) / name, Path(destination_dir) / name,
                         dirs_exist_ok=True)
+        copied.extend(str(p.relative_to(source_dir)) for p in (Path(source_dir) / name).rglob('*') if p.is_file())
     return copied
 
 
@@ -101,6 +111,171 @@ def is_installed() -> bool:
         return os.path.isfile(os.path.join(install_dir(), "my_devices.py"))
 
 
+USER_FILES = {"tray_config.json", "protocols_user.json"}
+
+
+def stop_background_apps():
+    """Acquire process handles before the windows disappear during shutdown."""
+    wait = tc.KERNEL32.WaitForSingleObject
+    wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    wait.restype = wintypes.DWORD
+    with ExitStack() as handles:
+        processes = []
+        for hwnd in (tc.tray_hwnd(), tc.widget_hwnd()):
+            pid = wintypes.DWORD()
+            if hwnd and tc.USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)) and pid.value != os.getpid():
+                handle = tc.KERNEL32.OpenProcess(0x00100000, False, pid.value)  # SYNCHRONIZE
+                if handle:
+                    handles.callback(tc.KERNEL32.CloseHandle, handle)
+                    processes.append(handle)
+                elif ctypes.get_last_error() != 87:  # ERROR_INVALID_PARAMETER: already exited
+                    raise ctypes.WinError(ctypes.get_last_error())
+        tc.post_to_tray(tc.MSG_QUIT)
+        tc.stop_widget_app()
+        deadline = time.monotonic() + 5
+        for handle in processes:
+            result = wait(handle, max(0, int((deadline - time.monotonic()) * 1000)))
+            if result == 0xFFFFFFFF:
+                raise ctypes.WinError(ctypes.get_last_error())
+            if result:
+                raise TimeoutError("托盘或挂件仍在退出，请稍后重试。")
+        if tc.is_tray_running() or tc.is_widget_running():
+            raise RuntimeError("仍有托盘或挂件在运行，请关闭后重试。")
+
+
+def installed_files(directory):
+    """Read ownership only for the standard install, including pre-manifest upgrades."""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY) as key:
+            location = Path(winreg.QueryValueEx(key, 'InstallLocation')[0])
+            if location != directory:
+                return set()
+            try:
+                entries, kind = winreg.QueryValueEx(key, 'InstalledFiles')
+                if kind != winreg.REG_MULTI_SZ:
+                    raise ValueError("安装文件清单格式错误")
+                return set(entries)
+            except FileNotFoundError:
+                cmd = winreg.QueryValueEx(key, 'UninstallString')[0]
+    except FileNotFoundError:
+        return set()
+    owned = {'app_icon.ico'}
+    exe = re.fullmatch(r'"([^"]+\.exe)" --uninstall', cmd, re.I)
+    if exe and Path(exe[1]).parent == directory:
+        owned.add(Path(exe[1]).name)
+    elif f'"{directory / "installer.py"}" --uninstall' in cmd:
+        # v1.0.2 did not record its source files. Limit migration to its shipped modules.
+        modules = """ajazz_ak820 am_battery am_controls am_dpi app atk_r1_nk barracuda_x battery
+            brand_icons bt_battery control_models darkrim_proto darmoshark_m3pro darmoshark_telink
+            delux_m618xsd desktop_widget device_io device_visibility dpi_adapters dpi_extended
+            dpi_hecate dpi_more dpi_pulsar eweadn_s9 extended_controls extended_lighting gamesir_g7
+            gravastar_k1 hid_win incott_receiver input_test installer jbl_smart_tx launcher_main
+            log_devices_20261122 machenike_m7 mchose_glw mchose_headset mchose_keyboard mchose_v3_battery
+            mouse_controls mouse_settings my_devices peripheral_controls peripheral_protocols razer_controls
+            receiver_battery rog_dpi_models shared_readings sony_inzone_battery system_battery_evidence
+            tray_app tray_common tray_font tray_hover tray_merge tray_pixels tray_styles ui_am_controls
+            ui_cards ui_connection ui_device_list ui_device_manager ui_device_selection ui_extended_controls
+            ui_k1_controls ui_mouse_pages ui_peripheral_controls ui_setting_fields ui_switch_pixels
+            ui_theme ui_tray_style ui_widget_size vendor_controls vxe_r1_pro_max weisheng_keyboard
+            widget_size win_icon win_link win_shell win_toast wireless_battery xiaomi_mouse2 xinput_battery"""
+        owned.update(name+'.py' for name in modules.split())
+        owned.update(SOURCE_ASSET_FILES)
+        from ui_theme import asset_path
+        for name in SOURCE_ASSET_DIRS:
+            resources = asset_path(name)
+            owned.update(str(Path(name) / p.relative_to(resources))
+                         for p in resources.rglob('*') if p.is_file())
+    return owned
+
+
+def defer_exe_removal(exe):
+    """The one-file bootloader can retain the image after its Python child exits."""
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$exe = $env:DBV_UNINSTALL_EXE
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\DeviceBatteryViewer'
+if ([IO.Path]::GetDirectoryName($exe) -ne $dir) { exit 1 }
+Wait-Process -Id ([int]$env:DBV_UNINSTALL_PID) -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 80; $i++) {
+    if (!(Test-Path -LiteralPath $exe)) { exit 0 }
+    foreach ($p in @((Split-Path -Parent $dir), $dir, $exe)) {
+        if ((Get-Item -LiteralPath $p).Attributes -band [IO.FileAttributes]::ReparsePoint) { exit 1 }
+    }
+    try {
+        $stream = [IO.File]::OpenRead($exe)
+        try {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+            finally { $sha.Dispose() }
+        } finally { $stream.Dispose() }
+        if ($hash -ne $env:DBV_UNINSTALL_HASH) { exit 1 }
+        Remove-Item -LiteralPath $exe -ErrorAction Stop
+        exit 0
+    }
+    catch [System.IO.IOException] { Start-Sleep -Milliseconds 250 }
+    catch [System.UnauthorizedAccessException] { Start-Sleep -Milliseconds 250 }
+}
+exit 1
+"""
+    import hashlib
+    with exe.open('rb') as src:
+        digest = hashlib.file_digest(src, 'sha256').hexdigest()
+    shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    return subprocess.Popen([str(shell), '-NoProfile', '-NonInteractive', '-Command', script],
+                            cwd=os.environ['SystemRoot'], creationflags=subprocess.CREATE_NO_WINDOW,
+                            env=dict(tc.clean_subprocess_env(), DBV_UNINSTALL_EXE=str(exe),
+                                     DBV_UNINSTALL_PID=str(os.getpid()), DBV_UNINSTALL_HASH=digest))
+
+
+def remove_installed_files(directory, names):
+    if directory != Path(install_dir()) or directory.resolve() != directory:
+        raise ValueError("安装目录已重定向，无法安全清理")
+    files = set()
+    for name in names:
+        rel = Path(name)
+        if (rel.anchor or '..' in rel.parts or ':' in name or not rel.parts
+                or rel.name.lower() in USER_FILES):
+            continue
+        if len(rel.parts) == 1:
+            if rel.suffix.lower() not in {'.py', '.exe'} and name not in (*SOURCE_ASSET_FILES, *OPTIONAL_FILES):
+                continue
+        elif rel.parts[0] not in SOURCE_ASSET_DIRS:
+            continue
+        path = directory / rel
+        files.add(path)
+        if rel.suffix == '.py':
+            files.update((directory / '__pycache__').glob(rel.stem+'.*.pyc'))
+    directories = set()
+    own_exe = Path(sys.executable) if tc.is_frozen() else None
+    deferred = None
+    for path in sorted(files):
+        if path.resolve() != path or not path.is_file():
+            continue
+        if path == own_exe:
+            deferred = path
+        else:
+            # The outer one-file loader can briefly retain the image after its worker exits.
+            deadline = time.monotonic() + 3
+            while True:
+                try:
+                    path.unlink(missing_ok=True)
+                    break
+                except PermissionError:
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.1)
+        directories.update(p for p in path.parents if p.is_relative_to(directory) and p != directory)
+    for path in sorted(directories, key=lambda p: len(p.parts), reverse=True):
+        try:
+            path.rmdir()
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.ENOENT):
+                raise
+    if deferred:
+        defer_exe_removal(deferred)
+    return bool(deferred)
+
+
 def install_to_windows(in_place: bool = False, start_now: bool = True) -> dict:
     """执行安装流程，返回安装结果详情字典。"""
     src_dir = tc.BASE_DIR
@@ -108,13 +283,7 @@ def install_to_windows(in_place: bool = False, start_now: bool = True) -> dict:
     os.makedirs(dst_dir, exist_ok=True)
 
     # 先停止可能正在运行的旧托盘与桌面挂件，并等待其完全释放单实例锁
-    tc.post_to_tray(tc.MSG_QUIT)
-    tc.stop_widget_app()
-    import time
-    deadline = time.time() + 3.0
-    while time.time() < deadline and (tc.is_tray_running() or tc.is_widget_running()):
-        time.sleep(0.1)
-    time.sleep(0.15)
+    stop_background_apps()
 
     copied = []
     if tc.is_frozen():
@@ -130,7 +299,10 @@ def install_to_windows(in_place: bool = False, start_now: bool = True) -> dict:
             sp = os.path.join(src_dir, fname)
             dp = os.path.join(dst_dir, fname)
             if os.path.isfile(sp) and os.path.normcase(os.path.abspath(sp)) != os.path.normcase(os.path.abspath(dp)):
+                if fname in USER_FILES and os.path.exists(dp):
+                    continue
                 shutil.copy2(sp, dp)
+                copied.append(fname)
         target_bin = dst_exe
         ui_args = "--ui"
         tray_args = "--tray"
@@ -167,14 +339,30 @@ def install_to_windows(in_place: bool = False, start_now: bool = True) -> dict:
 
     # 3. 开机自启快捷方式
     boot_lnk = tc.startup_lnk()
-    boot_ok = win_shell.create_shortcut(
-        boot_lnk, target_bin, arguments=tray_args, workdir=dst_dir,
-        description="无线外设电量托盘与任务栏监视器", icon=ico_path,
-    )
-    tc._set_startup_approved(True)
+    cfg = tc.load_config()
+    want_boot = bool(cfg["autostart"])
+    boot_ok = False
+    if want_boot:
+        boot_ok = win_shell.create_shortcut(
+            boot_lnk, target_bin, arguments=tray_args, workdir=dst_dir,
+            description="无线外设电量托盘与任务栏监视器", icon=ico_path)
+        if boot_ok:
+            tc._set_startup_approved(True)
+            tc._clear_legacy_autostart()
+    elif not tc.set_autostart(False):
+        raise OSError("未能移除开机自启快捷方式")
+    if not os.path.isfile(tc.CONFIG_PATH):
+        cfg["autostart"] = boot_ok
+        tc.save_config(cfg)
 
     # 4. 写入 Windows 已安装应用注册表（控制面板/系统设置可卸载）
     reg_ok = False
+    owned = installed_files(Path(dst_dir)) if Path(dst_dir) == Path(install_dir()) else set()
+    if not in_place:
+        owned.update(set(copied) - USER_FILES)
+        owned.add("app_icon.ico")
+        if tc.is_frozen():
+            owned.add(Path(target_bin).name)
     try:
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY, 0,
                                 winreg.KEY_SET_VALUE) as k:
@@ -182,6 +370,7 @@ def install_to_windows(in_place: bool = False, start_now: bool = True) -> dict:
             winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, ico_path)
             winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, DISPLAY_VERSION)
             winreg.SetValueEx(k, "Publisher", 0, winreg.REG_SZ, PUBLISHER)
+            winreg.SetValueEx(k, "InstalledFiles", 0, winreg.REG_MULTI_SZ, sorted(owned))
             winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ, dst_dir)
             winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ, uninstall_cmd)
             winreg.SetValueEx(k, "NoModify", 0, winreg.REG_DWORD, 1)
@@ -207,6 +396,7 @@ def install_to_windows(in_place: bool = False, start_now: bool = True) -> dict:
         "desktop_shortcut": desk_lnk if desk_ok else "",
         "start_menu_shortcut": menu_lnk if menu_ok else "",
         "autostart_shortcut": boot_lnk if boot_ok else "",
+        "autostart_requested": want_boot,
         "registry_registered": reg_ok,
         "tray_started": tray_started,
     }
@@ -214,24 +404,28 @@ def install_to_windows(in_place: bool = False, start_now: bool = True) -> dict:
 
 def uninstall_from_windows() -> dict:
     """从 Windows 卸载快捷方式、开机自启与注册表项。"""
-    tc.post_to_tray(tc.MSG_QUIT)
-    tc.stop_widget_app()
-    tc.set_autostart(False)
+    stop_background_apps()
+    directory = Path(install_dir())
+    owned = installed_files(directory)
+    if not tc.set_autostart(False):
+        raise OSError("未能移除开机自启快捷方式")
 
     desk_removed = win_shell.remove_shortcut(desktop_shortcut_path())
     menu_removed = win_shell.remove_shortcut(start_menu_shortcut_path())
+    pending = remove_installed_files(directory, owned) if owned else False
 
     reg_removed = False
     try:
         winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY)
         reg_removed = True
-    except OSError:
+    except FileNotFoundError:
         pass
 
     return {
         "desktop_removed": desk_removed,
         "start_menu_removed": menu_removed,
         "registry_removed": reg_removed,
+        "pending_exe_removal": pending,
     }
 
 
@@ -255,7 +449,9 @@ def main() -> int:
 
     if args.uninstall:
         res = uninstall_from_windows()
-        msg = "已从 Windows 卸载桌面快捷方式、开始菜单项、开机自启与系统应用注册项。"
+        msg = "卸载完成，已保留个人配置。"
+        if res["pending_exe_removal"]:
+            msg += "当前程序退出后将移除其 EXE。"
         print(msg, res)
         if args.gui:
             import tkinter as tk
@@ -273,7 +469,7 @@ def main() -> int:
         f"• 安装位置：{res['install_dir']}\n"
         f"• 桌面快捷方式：{'已创建' if res['desktop_shortcut'] else '失败'}\n"
         f"• 开始菜单快捷方式：{'已创建' if res['start_menu_shortcut'] else '失败'}\n"
-        f"• 开机自启（任务管理器可见）：{'已启用' if res['autostart_shortcut'] else '失败'}\n"
+        f"• 开机自启：{'已启用' if res['autostart_shortcut'] else '启用失败' if res['autostart_requested'] else '已关闭'}\n"
         f"• 任务栏电量图标与桌面固定挂件：{'已启动' if res['tray_started'] else '请手动启动'}"
     )
     print(summary)

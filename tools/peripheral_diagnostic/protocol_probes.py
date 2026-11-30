@@ -180,6 +180,8 @@ def receiver_label(iface: HidInterface) -> str:
     profile = battery_catalog.profile_for(iface)
     if profile:
         return profile.model
+    if (iface.vid, iface.pid) == receiver_catalog.SWITCH_PRO_ID:
+        return 'Nintendo Switch Pro Controller 兼容接口'
     return BRAND_VIDS.get(iface.vid, f'未知/其他 (0x{iface.vid:04X})')
 
 
@@ -1273,12 +1275,13 @@ def run_interface_probes(dev: HidDevice, iface: HidInterface, emit: EmitFn) -> d
             if k != "brand" and v:
                 results["capabilities"][k] = v
 
-    dev.trace = emit
+    profile = receiver_catalog.profile_for(iface)
+    passive = profile is not None and receiver_catalog.passive_gamepad(profile.protocol)
+    dev.trace = (lambda *args, **kwargs: None) if passive else emit
     if iface.reserved:
         emit('probe_skipped', reason='System keyboard/mouse input interface')
         return results
-    if receiver_catalog.profile_for(iface):
-        profile = receiver_catalog.profile_for(iface)
+    if profile:
         merge_probe('wireless_receiver_identity', {'identity': {
             'model': profile.name, 'protocol': profile.protocol,
             'interface_verified': receiver_catalog.matches(iface),
@@ -1298,7 +1301,7 @@ def run_interface_probes(dev: HidDevice, iface: HidInterface, emit: EmitFn) -> d
             else:
                 emit('query_no_result', brand=profile.protocol, query='battery',
                      reason=('No enhanced battery report; input mode was not changed'
-                             if profile.protocol.startswith('eightbitdo') else 'No valid battery reply'))
+                             if passive else 'No valid battery reply'))
         except (OSError, ValueError) as exc:
             emit('query_error', brand=profile.protocol, message=str(exc))
         return results

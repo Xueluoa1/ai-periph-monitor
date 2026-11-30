@@ -25,6 +25,8 @@ import battery as bt
 import shared_readings as shared
 import tray_common as tc
 import ui_theme as ui
+from tray_hover import work_area
+from widget_size import fixed_size
 
 USER32 = tc.USER32
 KERNEL32 = tc.KERNEL32
@@ -112,6 +114,31 @@ def _apply_win32_style(hwnd: int, mode: str) -> None:
         USER32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags)
 
 
+def widget_work_area(x, y):
+    return work_area((x, y, x + 1, y + 1))
+
+
+def fit_position(x, y, width, height, area):
+    left, top, right, bottom = area
+    return (max(left, min(x, right - width)), max(top, min(y, bottom - height)))
+
+
+def initial_geometry(cfg, scale):
+    x, y = int(cfg.get("widget_x", -1)), int(cfg.get("widget_y", 60))
+    default = (x, y) == (-1, 60) and not cfg.get("widget_position_saved")
+    area = widget_work_area(0, 0) if default else widget_work_area(x, y)
+    left, top, right, bottom = area
+    sw, sh = right - left, bottom - top
+    size = fixed_size(cfg, sw, sh)
+    width, height = size or (min(sw, round((260 if cfg.get('widget_compact') else 310) * scale)), min(sh, 110))
+    if default:
+        x, y = right - width - 36, top + 60
+    if default or not (left <= x < right and top <= y < bottom):
+        x, y = fit_position(x, y, width, height, area)
+    # An explicit '+' makes a following signed number an absolute Tk coordinate.
+    return f"{width}x{height}+{x}+{y}"
+
+
 def run_widget() -> int:
     import tkinter as tk
 
@@ -135,9 +162,9 @@ def run_widget() -> int:
     cfg = tc.load_config()
     ui.select_theme(cfg.get('theme', 'light'))
     sync_theme_colors()
-    from widget_size import fixed_size
     root = tk.Tk()
     root.title(tc.WIDGET_TITLE)
+    root.protocol('WM_DELETE_WINDOW', root.destroy)
     root.overrideredirect(True)
     root.configure(bg=BORDER)
 
@@ -146,20 +173,7 @@ def run_widget() -> int:
     if cfg.get("widget_mode") == "topmost":
         root.attributes("-topmost", True)
 
-    # 定位初始坐标（默认屏幕右上角偏下）
-    sw = root.winfo_screenwidth()
-    sh = root.winfo_screenheight()
-    initial_size = fixed_size(cfg, sw, sh)
-    w_width = initial_size[0] if initial_size else round((260 if cfg.get('widget_compact') else 310) * ui.scale(root))
-    x = int(cfg.get("widget_x", -1))
-    y = int(cfg.get("widget_y", 60))
-    if x < 0 or x > sw - 60:
-        x = max(20, sw - w_width - 36)
-    if y < 0 or y > sh - 60:
-        y = 60
-    initial_height = initial_size[1] if initial_size else 110
-    x, y = min(x, max(0, sw-w_width)), min(y, max(0, sh-initial_height))
-    root.geometry(f"{w_width}x{initial_height}+{x}+{y}")
+    root.geometry(initial_geometry(cfg, ui.scale(root)))
 
     # 外层 1px 边框容器
     outer = tk.Frame(root, bg=BG, padx=12, pady=10)
@@ -232,6 +246,7 @@ def run_widget() -> int:
         c = tc.load_config()
         c["widget_x"] = root.winfo_x()
         c["widget_y"] = root.winfo_y()
+        c["widget_position_saved"] = True
         tc.save_config(c)
         state["cfg"] = c
         if state["hwnd"]:
@@ -370,10 +385,15 @@ def run_widget() -> int:
             layout_changed = True
         # Ordinary battery/status updates never flush Tk layout, repack rows,
         # resize the window, or touch its stacking/opacity attributes.
-        dimensions = (state['cfg'].get('widget_size_mode'), state['cfg'].get('widget_width'),
+        x, y = root.winfo_x(), root.winfo_y()
+        area = widget_work_area(x, y)
+        dimensions = (area, ui.scale(root), state['cfg'].get('widget_size_mode'), state['cfg'].get('widget_width'),
                       state['cfg'].get('widget_height'))
         if layout_changed or dimensions != state.get('dimensions'):
+            previous_area = state.get('dimensions', (area,))[0]
             state['dimensions'] = dimensions
+            sw, sh = area[2] - area[0], area[3] - area[1]
+            previous_size = root.winfo_width(), root.winfo_height()
             size = fixed_size(state['cfg'], sw, sh)
             cur_w = size[0] if size else min(sw, round((260 if compact else 310) * ui.scale(root)))
             # Set width first, allowing device names to wrap before measuring height.
@@ -388,12 +408,11 @@ def run_widget() -> int:
             canvas.configure(height=content_height)
             root.update_idletasks()
             req_h = size[1] if size else min(sh-60, max(58 if compact else 86, outer.winfo_reqheight() + 4))
-            if (root.winfo_width(), root.winfo_height()) != (cur_w, req_h):
-                root.geometry(f"{cur_w}x{req_h}")
-            # A larger custom window should remain reachable near a screen edge.
-            nx, ny = min(max(0, root.winfo_x()), max(0, sw-cur_w)), min(max(0, root.winfo_y()), max(0, sh-req_h))
-            if (nx, ny) != (root.winfo_x(), root.winfo_y()):
-                root.geometry(f'+{nx}+{ny}')
+            nx, ny = x, y
+            if previous_size != (cur_w, req_h) or previous_area != area:
+                nx, ny = fit_position(x, y, cur_w, req_h, area)
+            if (root.winfo_width(), root.winfo_height(), root.winfo_x(), root.winfo_y()) != (cur_w, req_h, nx, ny):
+                root.geometry(f"{cur_w}x{req_h}+{nx}+{ny}")
 
     def open_main_panel():
         hwnd = tc.ui_hwnd()
@@ -540,6 +559,8 @@ def run_widget() -> int:
         if snapshot['revision'] and snapshot['revision'] != state.get('shared_revision'):
             state['shared_revision'] = snapshot['revision']
             render_readings(shared.readings_from(snapshot))
+        elif 'dimensions' in state and widget_work_area(root.winfo_x(), root.winfo_y()) != state['dimensions'][0]:
+            render_readings(state.get("last_readings") or [])
 
         # 若后台托盘与主界面均已退出（例如用户点击了「退出程序」），自动销毁桌面浮窗
         if time.time() - started_ts > 4.0:

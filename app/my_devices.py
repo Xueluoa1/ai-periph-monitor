@@ -16,6 +16,7 @@ import queue
 import threading
 import time
 import traceback
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Optional
 
@@ -47,6 +48,20 @@ class Reading:
     @property
     def ok(self) -> bool:
         return self.level is not None
+
+
+class UIConfigEdits:
+    """Track UI edits independently of the tray's last saved settings."""
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.snapshot = deepcopy(cfg)
+
+    def save(self):
+        latest = tc.load_config()
+        latest.update({k: v for k, v in self.cfg.items() if v != self.snapshot.get(k)})
+        tc.save_config(latest)
+        self.cfg.update(latest)
+        self.snapshot = deepcopy(self.cfg)
 
 
 def read_all(force=False) -> list[Reading]:
@@ -183,18 +198,9 @@ def build_ui():
     # Tkinter 不是线程安全的：后台线程只往队列里放结果，主线程统一取出来处理
     results: "queue.Queue[tuple]" = queue.Queue()
 
-    config_snapshot = dict(cfg)
+    edits = UIConfigEdits(cfg)
+    save_ui_config = edits.save
     state["interval"] = int(cfg["interval"])
-
-    def save_ui_config():
-        """Only persist edited UI fields; keep concurrent cached readings/models."""
-        latest_cfg = tc.load_config()
-        changed = {key: value for key, value in cfg.items() if value != config_snapshot.get(key)}
-        latest_cfg.update(changed)
-        tc.save_config(latest_cfg)
-        cfg.update(latest_cfg)
-        config_snapshot.clear()
-        config_snapshot.update(cfg)
 
     # Header and feedback stay outside the scrolling device list.
     head = ttk.Frame(content, padding=(24, 22, 24, 16))
@@ -742,8 +748,8 @@ def build_ui():
                     if payload.get("error"):
                         notify(f"安装失败：{payload['error']}", 10)
                     else:
-                        v_boot.set(True)
-                        notify("已成功安装到 Windows（含桌面快捷方式、开始菜单、开机自启与任务栏常驻）", 12)
+                        v_boot.set(bool(payload["autostart_shortcut"]))
+                        notify("已安装到 Windows，开机自启" + ("已启用" if v_boot.get() else "已关闭"), 12)
                         mb.showinfo(
                             "安装完成",
                             f"已成功安装到 Windows！\n\n"
@@ -773,7 +779,7 @@ def build_ui():
                               ('autostart', v_boot)):
             value = bool(latest.get(key, tc.DEFAULT_CONFIG[key]))
             cfg[key] = value
-            config_snapshot[key] = value
+            edits.snapshot[key] = value
             if variable.get() != value:
                 variable.set(value)
         if tc.consume_ui_home():

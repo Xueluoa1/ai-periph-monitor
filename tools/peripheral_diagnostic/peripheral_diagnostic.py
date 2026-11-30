@@ -36,6 +36,9 @@ import uuid
 import zipfile
 from types import SimpleNamespace
 
+if not getattr(sys, 'frozen', False):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'app'))
+
 from hid_win import HidInterface, enumerate_hid
 from protocol_probes import BRAND_VIDS, HidDevice, receiver_label, report_ids_for, run_interface_probes
 import hid_evidence
@@ -43,7 +46,7 @@ import receiver_battery
 import peripheral_protocols as battery_catalog
 
 VERSION = "1.5.0"
-BUILD_ID = '20261126-wireless-logs'
+BUILD_ID = '20261130-wireless-logs'
 WORKER_TIMEOUT_S = 18.0
 INVENTORY_TIMEOUT_S = 20.0
 TOTAL_TIMEOUT_S = 180.0
@@ -229,7 +232,7 @@ def worker_probe(out_dir: Path, iface_id: str) -> int:
              usage_page=target["usage_page_hex"], usage=target["usage_hex"])
         import jbl_smart_tx
         profile = receiver_battery.profile_for(iface)
-        passive = profile is not None and profile.protocol.startswith('eightbitdo')
+        passive = profile is not None and receiver_battery.passive_gamepad(profile.protocol)
         dev = HidDevice(iface,write=target['should_probe'] and not passive and not jbl_smart_tx.claims(iface))
         if not dev.open():
             emit("open_failed", error=dev.open_error)
@@ -256,7 +259,7 @@ def worker_probe(out_dir: Path, iface_id: str) -> int:
                 value_caps=dev.all_value_caps(),
             )
             try:
-                if evidence is not None:
+                if evidence is not None and not passive:
                     options=dict(seconds=8.0,max_reports=256,max_unique=32) if jbl_smart_tx.matches(iface) else {}
                     hid_evidence.observe(dev,iface,evidence,emit,**options)
             except (OSError,ValueError) as exc:

@@ -71,6 +71,7 @@ DEFAULT_CONFIG = {
     "desktop_widget": True,    # 开启桌面固定电量挂件（桌面小组件）
     "widget_x": -1,            # 桌面挂件 X 坐标（-1 表示屏幕右上角默认位置）
     "widget_y": 60,            # 桌面挂件 Y 坐标
+    "widget_position_saved": False,  # 区分手动保存的 (-1, 60) 与旧版默认位置
     "widget_mode": "desktop",  # "desktop"=固定在桌面底层(Win+D不最小化), "topmost"=始终置顶
     "widget_locked": False,    # 锁定桌面挂件位置（防误触）
     "widget_compact": False,   # 桌面挂件紧凑胶囊模式（True=窄幅单行，False=完整卡片）
@@ -547,22 +548,15 @@ def stop_widget_app() -> bool:
     pid = wintypes.DWORD(0)
     USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     WM_CLOSE = 0x0010
-    WM_DESTROY = 0x0002
     USER32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
-    USER32.PostMessageW(hwnd, WM_DESTROY, 0, 0)
-
-    if pid.value and int(pid.value) != os.getpid():
-        kill_pid(int(pid.value))
-
-    deadline = time.time() + 1.0
-    while time.time() < deadline and widget_hwnd():
-        h2 = widget_hwnd()
-        if h2:
-            p2 = wintypes.DWORD(0)
-            USER32.GetWindowThreadProcessId(h2, ctypes.byref(p2))
-            if p2.value and int(p2.value) != os.getpid():
-                kill_pid(int(p2.value))
-        time.sleep(0.05)
+    deadline = time.monotonic() + 1.0
+    while widget_hwnd() == hwnd and time.monotonic() < deadline:
+        time.sleep(.05)
+    if widget_hwnd() == hwnd and pid.value and pid.value != os.getpid():
+        current = wintypes.DWORD()
+        USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(current))
+        if current.value == pid.value:
+            kill_pid(pid.value)
     return not is_widget_running()
 
 
