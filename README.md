@@ -2,7 +2,7 @@
 
 Windows 无线外设电量监测与配置工具，提供主界面、任务栏数字电量、桌面挂件和低电量提醒。针对已适配设备提供 DPI、回报率和部分灯光配置；另附独立的多品牌 HID 诊断工具。
 
-当前发布为主程序 **v1.0.3**、诊断工具 **v1.5.0**，诊断构建标识 `20261130-wireless-logs`。已修复阿斯盾 Hola87 Pro 误报充满，增加雷柏 VT7 V2、LEOBOG Hi75C Pro、RK R75 Pro 和蓝牙 Pro Controller 电量读取。[各型号验证情况](docs/适配说明-20261130.md)
+主程序 **v1.0.4** 新增与星叙（XingXu）的本地电量联动。诊断工具为 **v1.5.0**，构建标识 `20261130-wireless-logs`。[各型号验证情况](docs/适配说明-20261130.md)
 
 
 **作者：雪落a · B站 ID：雪落a77 · 个人站：https://xueluo.online**
@@ -28,18 +28,29 @@ Windows 无线外设电量监测与配置工具，提供主界面、任务栏数
 
 ## 下载与运行
 
-可在 [GitHub Releases](https://github.com/Xueluoa1/ai-periph-monitor/releases) 下载主程序便携包 `ai-periph-monitor-v1.0.3-portable.zip`，解压后运行其中的 `无线外设电量监视器-v1.0.3.exe`，无需安装 Python；也提供独立单文件 `ai-periph-monitor-v1.0.3.exe`，下载后直接运行。诊断工具单独下载便携包 `peripheral-diagnostic-v1.5-portable.zip`（解压后为 `多品牌外设诊断工具-v1.5.exe`）或独立单文件 `peripheral-diagnostic-v1.5.exe`。
+下载 `ai-periph-monitor-v1.0.4-portable.zip`，解压后运行 `无线外设电量监视器-v1.0.4.exe`。也可下载单文件 `ai-periph-monitor-v1.0.4.exe` 直接运行。诊断工具 v1.5.0 同页提供。[GitHub Releases](https://github.com/Xueluoa1/ai-periph-monitor/releases)
 
 - 默认启动主界面和托盘；托盘、挂件及设备设置可在界面中管理。
 - `--ui` 打开主界面；`--tray` 启动托盘；`--widget` 启动挂件。
 - `--debugger` 打开协议调试界面，仅建议了解 HID 协议的开发者使用。
-- `--once` 读取一次电量并退出。
+- `--once` 无界面采集一次电量，更新快照和星叙桥接文件后退出。有标准输出时同时打印设备电量。`--bridge-once` 执行相同采集并保持静默。
 
 运行环境：Windows 10/11。此次发布构建环境为 Windows x64、Python 3.14.6；源码使用 Python 标准库、`ctypes` 和 `tkinter`，不需要 hidapi、Pillow 或 pywin32。其他 Python 版本尚未在此次整理中验证。
 
 任务栏新增[合并显示与悬停面板](docs/使用说明-任务栏合并显示.md)，面板紧凑显示并居中对齐常驻图标。
 
 此前新增 5 种任务栏图标样式：底部电量条、圆环进度、电池轮廓、切角铭牌、分段电量条，保留原有方框为默认。浅色/深色实时预览，切换立即生效并保存，适用于独立与合并显示。修复点击左侧导航后侧栏出现黑色外框的问题。详见[图标样式使用说明](docs/使用说明-任务栏图标样式.md)。
+
+## 星叙本地联动（v1.0.4）
+
+星叙启动时可读取 `%LOCALAPPDATA%\Programs\DeviceBatteryViewer\xingxu_bridge_v1.json`（UTF-8）。监视器在保存电量快照、保存偏好以及托盘启动和正常退出时原子更新文件。首次启动前文件可能尚未创建。整个接口通过本地文件和 Win32 窗口消息工作。
+
+- 校验 `schema == "xingxu_periph_bridge_v1"`。顶层包含主程序版本 `app_version`、写入时间 `updated_at`、采集时间 `scanned_at`、低电量阈值 `threshold`、托盘状态 `tray_running`、启动路径 `exe_path` 和设备列表 `devices`。时间为 Unix 秒。打包版启动路径指向 EXE，源码版指向由 Python 运行的 `launcher_main.py`。
+- 每项包含 `key`、`name`、`subtitle`、`kind`、`connection`、`level`、`level_label`、`charging`、`full`、`low`、`stale`、`voltage_mv`、`status`、`updated_at`。列表遵从全局隐藏设置。名称按自定义型号、保存的设备名、采集标题的顺序取用。
+- `kind` 为 `mouse / keyboard / headset / gamepad / other`，`connection` 为 `2.4G / BT / XInput / HID`。缺少百分比时 `level` 为 `null`，可显示 `level_label` 中的档位或电压。设备时间为最近成功读数的时间，尚无成功读数时为 `null`。`stale` 表示保留的上次读数。托盘退出时 `tray_running` 变为 `false`，设备列表保留。
+- 在星叙的顶层窗口调用 `RegisterWindowMessageW("DeviceBatteryBridge_Updated")` 注册通知。收到该消息后重新打开 JSON。监视器通过 `PostMessageW(HWND_BROADCAST, msg, 0, 0)` 投递通知。
+- 要刷新或打开主页，先用 `FindWindowW("DeviceBatteryTrayWnd", NULL)` 查找托盘窗口，取得有效句柄后，向该窗口 `PostMessageW(hwnd, msg, 0, 0)`。消息名分别为 `DeviceBatteryTray_RefreshNow` 和 `DeviceBatteryTray_OpenUI`。刷新在后台进行，两次受理的外部请求间隔须超过 5 秒。采集中的重复请求会合并到当前采集。
+- 找不到托盘窗口时，星叙可以用桥接文件中的 `exe_path` 启动单次采集。打包版调用 `"<监视器 EXE 路径>" --bridge-once`，源码版调用 `pythonw.exe "<launcher_main.py 路径>" --bridge-once`。等待子进程退出码为 `0` 后重新打开桥接文件即可获取设备列表，包括采集结果为空的情况。若退出码为 `1`，保留上次显示的读数。并发请求共用采集锁，等待采集锁的上限为 60 秒。
 
 ## 设备适配范围
 

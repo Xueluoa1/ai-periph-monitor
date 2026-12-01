@@ -170,6 +170,8 @@ class SharedTests(unittest.TestCase):
         original = s.os.replace
         attempts = []
         def replace_file(source, destination):
+            if Path(destination) != s.snapshot_path():
+                return original(source, destination)
             attempts.append(source)
             if len(attempts) < 3:
                 raise PermissionError('File temporarily held by reader')

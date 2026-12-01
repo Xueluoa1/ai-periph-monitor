@@ -152,6 +152,9 @@ def save_config(cfg: dict) -> None:
                 time.sleep(.02)
     except OSError:
         pass
+    else:
+        import xingxu_bridge
+        xingxu_bridge.sync()
     finally:
         if temporary:
             try:
@@ -408,6 +411,9 @@ def install_desktop_links() -> dict:
 MSG_QUIT = "DeviceBatteryTray_Quit"             # 让托盘退出
 MSG_RELOAD = "DeviceBatteryTray_Reload"         # 让托盘重读配置
 MSG_TEST_NOTIFY = "DeviceBatteryTray_TestNotify"  # 让托盘立即弹出一条测试系统通知
+MSG_REFRESH_NOW = "DeviceBatteryTray_RefreshNow"
+MSG_OPEN_UI = "DeviceBatteryTray_OpenUI"
+MSG_BRIDGE_UPDATED = "DeviceBatteryBridge_Updated"
 
 UI_HOME_PROPERTY = 'DeviceBatteryViewer.OpenHome'
 USER32.SetPropW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, ctypes.c_void_p]

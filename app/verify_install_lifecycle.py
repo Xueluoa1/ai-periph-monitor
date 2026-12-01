@@ -61,7 +61,8 @@ class InstallLifecycleTests(unittest.TestCase):
         self.assertTrue(tc.load_config()['autostart'])
         self.assertEqual(self.registry['Publisher'][0],'雪落a')
         self.assertEqual(self.registry['DisplayName'][0],'无线外设电量监视器')
-        self.assertEqual(self.registry['DisplayVersion'][0],'1.0.3')
+        from app_version import VERSION
+        self.assertEqual(self.registry['DisplayVersion'][0], VERSION)
 
     def test_upgrade_honors_disabled_preference_and_uninstall_preserves_user_files(self):
         (self.source/'tray_config.json').write_text('{"autostart":true}')
@@ -118,11 +119,15 @@ class InstallLifecycleTests(unittest.TestCase):
         with patch.object(tc,'BASE_DIR',str(Path(ins.__file__).parent)), patch.object(tc,'is_frozen',return_value=False):
             ins.install_to_windows(start_now=False)
             self.assertTrue((self.target/'my_devices.py').exists())
+            self.assertTrue((self.target/'xingxu_bridge.py').is_file())
+            (self.target/ins.BRIDGE_FILENAME).write_text('{}')
             self.assertTrue((self.target/'fonts/OFL.txt').exists())
             personal = self.target/'brand_assets/my-picture.png'
             personal.touch()
             ins.uninstall_from_windows()
         self.assertFalse((self.target/'my_devices.py').exists())
+        self.assertFalse((self.target/'xingxu_bridge.py').exists())
+        self.assertFalse((self.target/ins.BRIDGE_FILENAME).exists())
         self.assertFalse((self.target/'fonts').exists())
         self.assertTrue(personal.exists())
         self.assertTrue(self.config.exists())

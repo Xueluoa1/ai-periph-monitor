@@ -12,13 +12,13 @@ kernel.ReleaseMutex.argtypes = [wintypes.HANDLE]
 kernel.CloseHandle.argtypes = [wintypes.HANDLE]
 
 @contextmanager
-def device_session():
-    handle = kernel.CreateMutexW(None, False, 'Local\\DeviceBatteryViewer.HidTransactions')
+def named_mutex(name, timeout_ms):
+    handle = kernel.CreateMutexW(None, False, name)
     if not handle:
         raise OSError('无法建立设备通信锁')
     acquired = False
     try:
-        acquired = kernel.WaitForSingleObject(handle, 5000) in (0, 0x80)
+        acquired = kernel.WaitForSingleObject(handle, timeout_ms) in (0, 0x80)
         if not acquired:
             raise TimeoutError('设备正在读取，请稍后重试')
         yield
@@ -26,3 +26,7 @@ def device_session():
         if acquired:
             kernel.ReleaseMutex(handle)
         kernel.CloseHandle(handle)
+
+
+def device_session():
+    return named_mutex('Local\\DeviceBatteryViewer.HidTransactions', 5000)

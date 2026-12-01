@@ -11,6 +11,12 @@
 
 from __future__ import annotations
 
+import sys
+import one_shot
+
+if __name__ == '__main__' and one_shot.requested(sys.argv[1:]):
+    sys.exit(one_shot.run(quiet='--bridge-once' in sys.argv[1:]))
+
 import argparse
 import queue
 import threading
@@ -98,17 +104,8 @@ def display_readings(discovered) -> list[Reading]:
 # ==========================================================================
 # 命令行模式
 # ==========================================================================
-def cli_once() -> None:
-    for r in read_all(force=True):
-        if r.ok:
-            st = f" [{r.status}]" if r.status and r.status not in ("未知", "状态未知") else ""
-            print(f"{r.title} ({r.subtitle}): {r.level}%{st}   {r.detail}")
-            if r.extra:
-                print(f"    {r.extra}")
-        elif r.level_label:
-            print(f"{r.title}: 电量档位 {r.level_label} · {r.detail}")
-        else:
-            print(f"{r.title} ({r.subtitle}): 读取失败 —— {r.error}")
+def cli_once() -> int:
+    return one_shot.run()
 
 
 # ==========================================================================

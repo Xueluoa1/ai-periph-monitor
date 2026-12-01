@@ -27,6 +27,7 @@ import time
 import winreg
 
 import tray_common as tc
+from xingxu_bridge import FILENAME as BRIDGE_FILENAME
 import win_icon
 import win_shell
 from app_version import VERSION as DISPLAY_VERSION
@@ -195,7 +196,11 @@ $ErrorActionPreference = 'Stop'
 $exe = $env:DBV_UNINSTALL_EXE
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\DeviceBatteryViewer'
 if ([IO.Path]::GetDirectoryName($exe) -ne $dir) { exit 1 }
-Wait-Process -Id ([int]$env:DBV_UNINSTALL_PID) -ErrorAction SilentlyContinue
+try {
+    Wait-Process -Id ([int]$env:DBV_UNINSTALL_PID) -ErrorAction SilentlyContinue
+} catch [System.InvalidOperationException] {
+    # The parent exited between PID lookup and opening its process handle.
+}
 for ($i = 0; $i -lt 80; $i++) {
     if (!(Test-Path -LiteralPath $exe)) { exit 0 }
     foreach ($p in @((Split-Path -Parent $dir), $dir, $exe)) {
@@ -237,7 +242,7 @@ def remove_installed_files(directory, names):
                 or rel.name.lower() in USER_FILES):
             continue
         if len(rel.parts) == 1:
-            if rel.suffix.lower() not in {'.py', '.exe'} and name not in (*SOURCE_ASSET_FILES, *OPTIONAL_FILES):
+            if rel.suffix.lower() not in {'.py', '.exe'} and name not in (*SOURCE_ASSET_FILES, *OPTIONAL_FILES, BRIDGE_FILENAME):
                 continue
         elif rel.parts[0] not in SOURCE_ASSET_DIRS:
             continue
@@ -412,7 +417,7 @@ def uninstall_from_windows() -> dict:
 
     desk_removed = win_shell.remove_shortcut(desktop_shortcut_path())
     menu_removed = win_shell.remove_shortcut(start_menu_shortcut_path())
-    pending = remove_installed_files(directory, owned) if owned else False
+    pending = remove_installed_files(directory, owned | {BRIDGE_FILENAME})
 
     reg_removed = False
     try:

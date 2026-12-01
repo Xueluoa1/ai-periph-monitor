@@ -1612,6 +1612,7 @@ class DiscoveredReading:
     updated_at: Optional[float] = None  # Last successful shared acquisition.
     stale: bool = False          # Retained battery, not a new measurement.
     level_label: str = ""         # Discrete category, never a fabricated percentage.
+    connection: str = ""          # Confirmed transport, when supplied by the protocol.
 
     @property
     def ok(self) -> bool:
@@ -1843,9 +1844,10 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
                 sub = f'硬件 ID {iface.vid_pid} · {connection}'
 
             is_headset = (iface.vid == drp.VID or "headset" in title.lower() or "耳机" in title)
-
+            link = res.extra.get('connection') if res else None
+            transport = {'2.4G': '2.4G', '蓝牙': 'BT', 'USB': 'HID'}.get(link, '')
             r_obj = DiscoveredReading(
-                key=key, title=title, subtitle=sub, is_headset=is_headset
+                key=key, title=title, subtitle=sub, is_headset=is_headset, connection=transport
             )
             if res is None:
                 r_obj.error = "没有找到可用的协议读取方式"

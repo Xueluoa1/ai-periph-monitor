@@ -137,12 +137,18 @@ def save_snapshot(data):
     path.parent.mkdir(parents=True, exist_ok=True)
     # A failed disk write must not erase the current process's last-good values.
     _memory[str(path)] = data
+    write_atomic_json(path, data)
+    import xingxu_bridge
+    return xingxu_bridge.sync()
+
+
+def write_atomic_json(path, data):
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf8', dir=path.parent,
-                                         prefix='battery_snapshot_', suffix='.tmp', delete=False) as f:
+                                         prefix=path.stem + '_', suffix='.tmp', delete=False) as f:
             temporary = f.name
-            json.dump(data, f, ensure_ascii=False)
+            json.dump(data, f, ensure_ascii=False, allow_nan=False)
         # Windows readers can briefly hold a non-delete-sharing handle while
         # reading JSON. Retry the atomic rename; never truncate the live file.
         for attempt in range(10):
@@ -159,14 +165,14 @@ def save_snapshot(data):
 
 
 @contextmanager
-def acquisition_lock():
+def acquisition_lock(timeout_ms=0):
     kernel = device_io.kernel
     handle = kernel.CreateMutexW(None, False, 'Local\\DeviceBatteryViewer.SharedAcquisitionV1')
     if not handle:
         raise OSError('无法建立共享采集锁')
     acquired = False
     try:
-        acquired = kernel.WaitForSingleObject(handle, 0) in (0, 0x80)
+        acquired = kernel.WaitForSingleObject(handle, timeout_ms) in (0, 0x80)
         yield acquired
     finally:
         if acquired:
@@ -174,17 +180,25 @@ def acquisition_lock():
         kernel.CloseHandle(handle)
 
 
-def collect(force=False):
+def collect(force=False, *, wait_for_publication=False):
     requested_at = time.time()
-    with acquisition_lock() as acquired:
+    with acquisition_lock(60_000 if wait_for_publication else 0) as acquired:
         previous = load_snapshot()
         if not acquired:
+            if wait_for_publication:
+                raise TimeoutError('等待正在进行的电量采集超时')
             return previous  # The active collector will publish to every consumer.
         now = time.time()
         interval = max(1, int(tc.load_config().get('interval', 60)))
         age = now - previous['scanned_at']
         if previous['revision'] and ((not force and 0 <= age < interval)
-                                     or previous['scanned_at'] > requested_at):
+                                     or requested_at < previous['scanned_at'] <= now):
+            if wait_for_publication:
+                # Another collector completed while we waited. Reuse its reading
+                # and publish with this launcher's path and the current tray state.
+                import xingxu_bridge
+                if not xingxu_bridge.sync():
+                    raise OSError('无法发布星叙桥接文件')
             return previous
         error = ''
         presence = {}
@@ -194,7 +208,11 @@ def collect(force=False):
             incoming, error = [], f'采集暂时失败：{exc}'
         data = merge_snapshot(previous, incoming, time.time(), error, presence)
         try:
-            save_snapshot(data)
+            published = save_snapshot(data)
         except OSError:
-            pass
+            if wait_for_publication:
+                raise
+        else:
+            if wait_for_publication and not published:
+                raise OSError('无法发布星叙桥接文件')
         return data

@@ -34,6 +34,7 @@ import threading
 import time
 import traceback
 import shared_readings as shared
+import xingxu_bridge
 from ctypes import wintypes
 from typing import Optional
 
@@ -215,6 +216,7 @@ class TrayApp:
         self.hwnd: Optional[int] = None
         self.wndproc_ref = None
         self.busy = False
+        self.last_external_refresh = float('-inf')
         snapshot = shared.load_snapshot()
         self.readings: list[bt.DiscoveredReading] = shared.readings_from(snapshot)
         self.shared_revision = snapshot['revision']
@@ -227,6 +229,8 @@ class TrayApp:
         self.msg_quit = USER32.RegisterWindowMessageW(tc.MSG_QUIT)
         self.msg_reload = USER32.RegisterWindowMessageW(tc.MSG_RELOAD)
         self.msg_test_notify = USER32.RegisterWindowMessageW(tc.MSG_TEST_NOTIFY)
+        self.msg_refresh_now = USER32.RegisterWindowMessageW(tc.MSG_REFRESH_NOW)
+        self.msg_open_ui = USER32.RegisterWindowMessageW(tc.MSG_OPEN_UI)
         self.log("启动，配置 = " + json.dumps(self.cfg, ensure_ascii=False))
 
     # ---- 输出（默认不落盘）---------------------------------------------
@@ -666,6 +670,15 @@ class TrayApp:
         if msg == self.msg_test_notify:
             self.test_notification()
             return 0
+        if self.msg_refresh_now and msg == self.msg_refresh_now:
+            now = time.monotonic()
+            if self.hwnd and not self.busy and now - self.last_external_refresh > 5:
+                self.last_external_refresh = now
+                self.refresh_now(force=True)
+            return 0
+        if self.msg_open_ui and msg == self.msg_open_ui:
+            self.open_ui(home=True)
+            return 0
         if msg == self.taskbar_created_msg:
             self.log("任务栏重建，重新添加图标")
             self.add_icons()
@@ -700,6 +713,7 @@ class TrayApp:
             self.log(f"CreateWindowExW 失败 err={ctypes.get_last_error()}")
             return 1
         self.hwnd = hwnd
+        xingxu_bridge.sync()
 
         self.add_icons()
         self.apply_config()
@@ -758,6 +772,8 @@ def main() -> int:
         traceback.print_exc()
         return 1
     finally:
+        if app.hwnd:
+            xingxu_bridge.sync(stopped=True)
         tc.remove_pid()
 
 

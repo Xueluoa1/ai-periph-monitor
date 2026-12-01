@@ -6,51 +6,37 @@
   * --tray      ：后台常驻任务栏电量图标与低电量通知监控
   * --ui        ：打开「我的设备电量」主工具界面
   * --widget    ：启动桌面固定电量小组件
+  * --once / --bridge-once：无界面采集一次并发布快照，后者保持静默
   * --toast     ：弹出右下角 Windows 11 风格低电量预警通知横幅
   * --debugger  ：打开 HID 协议调试与手动标定工具
 """
 
 from __future__ import annotations
 
-import argparse
 import os
-import subprocess
 import sys
 
-# 在 PyInstaller --windowed 无控制台模式下，sys.stdout / sys.stderr 为 None，
-# 绑定到 os.devnull 防止任何 print / argparse / traceback 报错崩溃
-if sys.stdout is None:
-    try:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8", errors="ignore")
-    except Exception:
-        pass
-if sys.stderr is None:
-    try:
-        sys.stderr = open(os.devnull, "w", encoding="utf-8", errors="ignore")
-    except Exception:
-        pass
-
-# 确保 PyInstaller 打包时静态分析收录全部模块
-import app
-import battery
-import bt_battery
-import darkrim_proto
-import desktop_widget
-import hid_win
-import installer
-import my_devices
-import tray_app
-import tray_common as tc
-import win_icon
-import win_link
-import win_shell
-import win_toast
+import one_shot
 
 
 def main() -> int:
     args = sys.argv[1:]
+    if one_shot.requested(args):
+        return one_shot.run(quiet='--bridge-once' in args)
+    if not one_shot.FLAGS.isdisjoint(args):
+        args = [arg for arg in args if arg not in one_shot.FLAGS]
+        sys.argv[1:] = args
+
+    # GUI and helper modes may print errors even in a windowed executable.
+    for stream in ('stdout', 'stderr'):
+        if getattr(sys, stream) is None:
+            try:
+                setattr(sys, stream, open(os.devnull, 'w', encoding='utf-8', errors='ignore'))
+            except OSError:
+                pass
 
     if "--selftest" in args:
+        import battery
         import tray_font
         assert any(tray_font.digit_mask('100', 16)), 'Bundled tray font failed'
         readings = battery.discover_and_read_all(include_bt=True)
@@ -59,14 +45,18 @@ def main() -> int:
         return 0
 
     if "--tray" in args:
+        import tray_app
         sys.argv = [sys.argv[0]] + [a for a in args if a != "--tray"]
         return int(tray_app.main() or 0)
 
     if "--widget" in args:
+        import desktop_widget
         sys.argv = [sys.argv[0]] + [a for a in args if a != "--widget"]
         return int(desktop_widget.run_widget() or 0)
 
     if "--toast" in args:
+        import argparse
+        import win_toast
         clean_args = [a for a in args if a != "--toast"]
         p = argparse.ArgumentParser(description="Windows 右下角置顶通知横幅")
         p.add_argument("--title", default="外设低电量预警")
@@ -79,14 +69,18 @@ def main() -> int:
         ) or 0)
 
     if "--debugger" in args:
+        import app
         sys.argv = [sys.argv[0]] + [a for a in args if a != "--debugger"]
         app.main()
         return 0
 
     if "--install" in args or "--uninstall" in args:
+        import installer
         return int(installer.main() or 0)
 
-    if "--ui" in args or "--once" in args:
+    import tray_common as tc
+    import my_devices
+    if "--ui" in args:
         sys.argv = [sys.argv[0]] + [a for a in args if a != "--ui"]
         my_devices.main()
         return 0
@@ -94,6 +88,7 @@ def main() -> int:
     # 默认行为（用户直接双击 .exe）：
     # 1. 若后台任务栏托盘尚未运行，先在后台无感启动托盘与桌面固定挂件
     if not tc.is_tray_running():
+        import subprocess
         try:
             subprocess.Popen(
                 tc.build_subcommand("--tray", "tray_app.py"),

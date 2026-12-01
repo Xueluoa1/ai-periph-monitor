@@ -15,6 +15,8 @@ class ConfigTests(unittest.TestCase):
         self.path = Path(self.tmp.name) / 'tray_config.json'
         self.config_path = patch.object(tc, 'CONFIG_PATH', str(self.path))
         self.config_path.start()
+        # Exercise config replacement in isolation from the separate IPC file.
+        self.enterContext(patch('xingxu_bridge.sync'))
 
     def tearDown(self):
         self.config_path.stop()
