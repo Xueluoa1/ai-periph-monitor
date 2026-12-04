@@ -135,3 +135,5 @@ Actual interface descriptors checked against user diagnostic run fa0303ce.
 2026-11-26 wireless protocol references include Incott receiver research, E HUB, GLW, ATK HUB and Machenike drivers. See docs/适配说明-20261126.md for sources and validation details.
 
 2026-11-30: Protocol references include the LEOBOG ONE device table, Rapoo model data, RK R75 Pro receiver research and the Linux hid-nintendo report format. See docs/适配说明-20261130.md for exact references and verification limits.
+
+2026-12-03 wireless protocol references include OpenMouse, HaloBattery, Sora_tray, public Wireless-Device-Battery-Monitor code and official device tables. See docs/适配说明-20261203.md for exact sources and verification limits.

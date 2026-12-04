@@ -32,6 +32,9 @@ VAXEE_IDS = {0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007,
 ENDGAME_IDS = {0x1970, 0x1968, 0x1972, 0x1982, 0x1984}
 # Shared CompX IDs are deliberately not assigned a marketing model name.
 PULSAR_IDS = {0x5406, 0x3414}
+SORA_4K_RECEIVER = (0x3554, 0xF51B)
+SORA_4K_CABLE = (0x3554, 0xF51A)
+SORA_4K_NAME = 'Ninjutso Sora 4K 鼠标接收器'
 MANAGED_VIDS = {0x373E, 0x342D, 0x36A7, 0x5253, 0x3837, 0x3057, 0x3367,
                 0x373B, 0x3554, 0x24AE, 0x1915}
 
@@ -46,6 +49,10 @@ def claims(d):
 
 def route(d):
     identity = (d.vid, d.pid)
+    if identity == SORA_4K_CABLE:
+        return None
+    if identity == SORA_4K_RECEIVER and 'mi_01&col05' not in d.path.lower():
+        return None
     # AX5 V2 logs declare a different Feature channel; never send V2 11/12 queries.
     if identity == (0x5253,0x1020):
         return None
@@ -252,6 +259,8 @@ def read(d, result_type):
         extra['model_name'] = PAGE_MODELS[d.vid, d.pid]
     if kind == 'beast4k':
         extra['model_name'] = 'WLmouse Beast X 4K'
+    if (d.vid, d.pid) == SORA_4K_RECEIVER:
+        extra.update(model_name=SORA_4K_NAME, connection='2.4G')
     try:
         with hw.HidDevice(d.path, write=True) as dev:
             response = query(dev, d, kind)

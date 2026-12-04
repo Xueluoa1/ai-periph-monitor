@@ -22,6 +22,16 @@ HP_GT98_SIGNATURE = bytes.fromhex('03000000033c01000000')
 HP_GT98_NAME = '惠普 HP GT98 键盘'
 HI75C_PRO_PSD = bytes.fromhex('0300000000a3')
 HI75C_PRO_NAME = 'LEOBOG Hi75C Pro 键盘'
+# Wireless variants in LEOBOG ONE. A98's 033C overlaps HP GT98, and
+# the wired Hi98 row (0122) has its receiver IDs commented out.
+LEOBOG_MODELS = {
+    HI75C_PRO_PSD: HI75C_PRO_NAME,
+    bytes.fromhex('030000000065'): 'LEOBOG Alice75 键盘',
+    bytes.fromhex('0300000000ca'): 'LEOBOG Hi8 三模键盘',
+    bytes.fromhex('03000000013f'): 'LEOBOG Hi8 SE 键盘',
+    bytes.fromhex('03000000018d'): 'LEOBOG Hi86 键盘',
+    bytes.fromhex('030000000121'): 'LEOBOG Hi98 三模键盘',
+}
 
 
 def read_signature(dev):
@@ -48,16 +58,16 @@ def identify(dev, d):
     if transport.query(dev, 7, 1) != b'\x01':
         raise OSError('无线键盘未在线，请唤醒后重试')
     signature = read_signature(dev)
-    models = dict(MODELS)
+    name = MODELS.get(signature)
     if (d.vid, d.pid) == transport.IDENTITY:
-        models.update(transport.SIGNATURES)
-        models[HOLA_SIGNATURE] = HOLA_NAME
-        models[HP_GT98_SIGNATURE] = HP_GT98_NAME
-        # LEOBOG ONE's six-byte Psd, optionally followed by the receiver's
-        # extended keyboard identity trailer seen on this firmware family.
-        models[HI75C_PRO_PSD] = HI75C_PRO_NAME
-        models[HI75C_PRO_PSD + b'\x01\0\0\0'] = HI75C_PRO_NAME
-    name = models.get(signature)
+        if signature == HOLA_SIGNATURE:
+            name = HOLA_NAME
+        elif signature == HP_GT98_SIGNATURE:
+            name = HP_GT98_NAME
+        elif signature[:6] in LEOBOG_MODELS and signature[6:] in (b'', b'\x01\0\0\0'):
+            name = LEOBOG_MODELS[signature[:6]]
+        else:
+            name = transport.SIGNATURES.get(signature, name)
     if name is None:
         raise ValueError('未收录的键盘型号签名：'+signature.hex())
     return signature, name
@@ -80,7 +90,7 @@ def read(dev, d):
     if signature == HOLA_SIGNATURE:
         # Confirmed while unplugged at 70%: both status reports carried 01.
         status = 'charging' if raw[1] & 0x10 else 'discharging'
-    elif name == HI75C_PRO_NAME:
+    elif signature[:6] in LEOBOG_MODELS:
         status = 'unknown'  # The model table does not document the charge flags.
     else:
         status = 'full' if raw[1]&1 else 'charging' if raw[1]&0x10 else 'discharging'

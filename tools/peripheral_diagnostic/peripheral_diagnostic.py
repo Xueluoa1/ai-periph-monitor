@@ -44,9 +44,10 @@ from protocol_probes import BRAND_VIDS, HidDevice, receiver_label, report_ids_fo
 import hid_evidence
 import receiver_battery
 import peripheral_protocols as battery_catalog
+import wireless_battery
 
-VERSION = "1.5.0"
-BUILD_ID = '20261130-wireless-logs'
+VERSION = "1.5.1"
+BUILD_ID = '20261203-g5-sora'
 WORKER_TIMEOUT_S = 18.0
 INVENTORY_TIMEOUT_S = 20.0
 TOTAL_TIMEOUT_S = 180.0
@@ -131,12 +132,15 @@ def should_probe_interface(iface_rec: dict, probe_all: bool, extra_vids: set[int
     # Known passive gamepad reports must also run when Output/Feature are absent.
     if 'pid' in iface_rec:
         candidate = SimpleNamespace(**iface_rec)
+        if (vid, candidate.pid) in (wireless_battery.SORA_4K_RECEIVER, wireless_battery.SORA_4K_CABLE):
+            return wireless_battery.candidate(candidate)
         if receiver_battery.profile_for(candidate):
             return receiver_battery.matches(candidate)
         profile = battery_catalog.profile_for(candidate)
         if profile and profile.protocol in ('mchose_headset', 'mchose_keyboard', 'mchose_v3', 'darmoshark_telink',
-                                           'hecate_g5','hecate_g4','rapoo_v2','sonix_keyboard',
-                                           'mchose_glw', 'eweadn_s9', 'machenike_m7'):
+                                           'hecate_g5','hecate_g4','hecate_g5_wireless','rapoo_v2','sonix_keyboard',
+                                           'mchose_glw', 'eweadn_s9', 'machenike_m7',
+                                           'valkyrie_m3', 'ninjutso_sora'):
             return battery_catalog.matches_interface(candidate)
 
     # 跳过纯系统鼠标/键盘/多媒体输入通道 (无 Feature Report 且 Output<=4B 仅为 CapsLock 指示灯)
@@ -233,7 +237,9 @@ def worker_probe(out_dir: Path, iface_id: str) -> int:
         import jbl_smart_tx
         profile = receiver_battery.profile_for(iface)
         passive = profile is not None and receiver_battery.passive_gamepad(profile.protocol)
-        dev = HidDevice(iface,write=target['should_probe'] and not passive and not jbl_smart_tx.claims(iface))
+        g5_wireless = (iface.vid, iface.pid) == battery_catalog.log_devices.G5_WIRELESS_ID
+        read_only = passive or g5_wireless or jbl_smart_tx.claims(iface)
+        dev = HidDevice(iface, write=target['should_probe'] and not read_only)
         if not dev.open():
             emit("open_failed", error=dev.open_error)
             return 1
@@ -261,6 +267,8 @@ def worker_probe(out_dir: Path, iface_id: str) -> int:
             try:
                 if evidence is not None and not passive:
                     options=dict(seconds=8.0,max_reports=256,max_unique=32) if jbl_smart_tx.matches(iface) else {}
+                    if g5_wireless:
+                        options = dict(seconds=8.0, allowed_ids={2})
                     hid_evidence.observe(dev,iface,evidence,emit,**options)
             except (OSError,ValueError) as exc:
                 emit('passive_status',status='failed',error=str(exc))

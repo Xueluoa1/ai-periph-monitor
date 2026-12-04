@@ -9,12 +9,18 @@ RAPOO_MODELS = {0x1464: RAPOO_NAME, 0x1460: '雷柏 Rapoo VT7 V2 鼠标'}
 RK_R75_NAME = 'RK R75 Pro 键盘'
 RK_R75_RECEIVER = (0x342D, 0xE487)
 HECATE_NAME = '漫步者 HECATE G5 Max 无线耳机'
+G5_WIRELESS_ID = (0x35BB, 0xA008)
+G5_WIRELESS_NAME = '漫步者 HECATE G5 无线版耳机接收器'
+G5_WIRELESS_NOTE = '已识别接收器，耳机的 2.4G 电量读取方式尚未确认'
 HECATE_G4_NAME = '漫步者 HECATE G4 MAX 底座版耳机'
 SONIX_NAME = 'SONiX 2.4G 无线键盘（共用接收器）'
 
 
 def matches(d, protocol):
     shape = (d.usage_page, d.usage, d.input_len, d.output_len)
+    if protocol == 'hecate_g5_wireless':
+        return ((d.vid, d.pid) == G5_WIRELESS_ID and shape == (0xFF02, 2, 64, 64)
+                and d.feature_len == 0 and 'mi_03&col02' in d.path.lower())
     if protocol == 'rapoo_v2':
         return d.vid == 0x24AE and d.pid in RAPOO_MODELS and shape == (0xFF00,2,19,19)
     if protocol in ('hecate_g5','hecate_g4'):

@@ -63,8 +63,10 @@ def vendor_input_ids(evidence,iface):
     return {c['ReportID'] for c in inputs}
 
 
-def observe(dev,iface,evidence,emit,*,seconds=1.5,max_reports=32,max_unique=8):
+def observe(dev,iface,evidence,emit,*,seconds=1.5,max_reports=32,max_unique=8,allowed_ids=None):
     ids=vendor_input_ids(evidence,iface)
+    if allowed_ids is not None:
+        ids = ids.intersection(allowed_ids)
     if not ids:
         emit('passive_status',status='skipped',reason='No exclusively vendor-defined input collection')
         return
@@ -89,6 +91,7 @@ def query_status(events,summary,worker_status):
     rx=any(e.get('event') in ('rx','transport_rx') for e in events)
     if tx:return 'query_response_unparsed' if rx else 'query_no_response'
     if rx:return 'raw_reports_only'
-    if 'jbl_smart_tx_evidence' in summary.get('probes_executed',[]):return 'passive_no_report'
+    if {'jbl_smart_tx_evidence', 'hecate_g5_wireless_identity'}.intersection(summary.get('probes_executed', [])):
+        return 'passive_no_report'
     if summary.get('probes_executed',[])==['generic_safe_dump']:return 'protocol_not_registered'
     return 'not_queried'

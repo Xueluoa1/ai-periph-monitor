@@ -2,7 +2,7 @@
 
 Windows 无线外设电量监测与配置工具，提供主界面、任务栏数字电量、桌面挂件和低电量提醒。针对已适配设备提供 DPI、回报率和部分灯光配置；另附独立的多品牌 HID 诊断工具。
 
-主程序 **v1.0.4** 新增与星叙（XingXu）的本地电量联动。诊断工具为 **v1.5.0**，构建标识 `20261130-wireless-logs`。[各型号验证情况](docs/适配说明-20261130.md)
+主程序 **v1.0.5** 支持初代 Ninjutso Sora、Sora V2（1K）、Sora V3、VK M3 系列与五款 LEOBOG 键盘的无线电量查询。漫步者 G5 无线版已支持接收器识别，百分比待确认。配套诊断工具为 **v1.5.1**，构建标识为 `20261203-g5-sora`。[各型号验证情况](docs/适配说明-20261203.md)
 
 
 **作者：雪落a · B站 ID：雪落a77 · 个人站：https://xueluo.online**
@@ -28,7 +28,7 @@ Windows 无线外设电量监测与配置工具，提供主界面、任务栏数
 
 ## 下载与运行
 
-下载 `ai-periph-monitor-v1.0.4-portable.zip`，解压后运行 `无线外设电量监视器-v1.0.4.exe`。也可下载单文件 `ai-periph-monitor-v1.0.4.exe` 直接运行。诊断工具 v1.5.0 同页提供。[GitHub Releases](https://github.com/Xueluoa1/ai-periph-monitor/releases)
+下载 `ai-periph-monitor-v1.0.5-portable.zip`，解压后运行 `无线外设电量监视器-v1.0.5.exe`。同页提供单文件 EXE 和 v1.5.1 诊断工具。[GitHub Releases](https://github.com/Xueluoa1/ai-periph-monitor/releases)
 
 - 默认启动主界面和托盘；托盘、挂件及设备设置可在界面中管理。
 - `--ui` 打开主界面；`--tray` 启动托盘；`--widget` 启动挂件。

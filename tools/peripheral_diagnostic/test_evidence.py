@@ -7,6 +7,15 @@ import protocol_probes as probes
 from test_diagnostic import iface
 
 class EvidenceTests(unittest.TestCase):
+    def test_g5_only_records_declared_vendor_report_02(self):
+        dev, emit = Mock(), Mock()
+        d = iface(vid=0x35bb, pid=0xa008, usage_page=0xff02)
+        controls = [{'report_type': 'input', 'UsagePage': 0xff02, 'ReportID': rid} for rid in (2, 3)]
+        with patch.object(hw.HidDevice, 'read_input', side_effect=[b'\x03one', b'\x02two']), \
+             patch.object(e.time, 'monotonic', side_effect=[0, 0, 1, 9]):
+            e.observe(dev, d, {'controls': controls, 'errors': []}, emit, seconds=8, allowed_ids={2})
+        self.assertEqual([c.kwargs['hex'] for c in emit.call_args_list if c.args[0] == 'rx'], [b'\x02two'.hex()])
+
     def test_unknown_receiver_does_not_query_removed_log_bindings(self):
         d=iface(vid=0x1A2C,pid=0xEE01,usage_page=0xFF02,usage=2,input_len=65,output_len=65,feature_len=0)
         dev=Mock();emit=Mock()

@@ -23,6 +23,8 @@ import mchose_v3_battery as mv3
 import mchose_glw
 import eweadn_s9
 import log_devices_20261122 as log_devices
+import ninjutso_sora
+import valkyrie_m3
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,10 @@ class Profile:
 
 
 CATALOG = {
+    ninjutso_sora.RECEIVER: Profile('ninjutso_sora', ninjutso_sora.MODEL),
+    ninjutso_sora.V2_RECEIVER: Profile('ninjutso_sora', ninjutso_sora.V2_MODEL),
+    log_devices.G5_WIRELESS_ID: Profile('hecate_g5_wireless', log_devices.G5_WIRELESS_NAME),
+    valkyrie_m3.RECEIVER: Profile('valkyrie_m3', 'VK M3 系列接收器（待读取配对型号）'),
     machenike_m7.RECEIVER: Profile('machenike_m7', machenike_m7.NAME),
     (0x372E, 0x1026): Profile('eweadn_s9', eweadn_s9.NAME),
     (0x3837, 0x3033): Profile('mchose_glw', mchose_glw.NAME),
@@ -74,6 +80,8 @@ for _pid in (0xFEF8, 0xFEF9, 0xFEFA, 0xFEFC, 0xFEFD, 0xFEFE):
 
 
 def profile_for(iface):
+    if machenike_m7.is_original_sora(iface):
+        return Profile('machenike_m7', machenike_m7.SORA_NAME)
     if ((iface.vid, iface.pid) == log_devices.RK_R75_RECEIVER
             and (getattr(iface, 'product', '') or '').strip().casefold() != 'rk2.4g dongle'):
         return None
@@ -87,13 +95,17 @@ def matches_interface(iface):
     if not p:
         return False
     page, usage = iface.usage_page, iface.usage
+    if p.protocol == 'valkyrie_m3':
+        return valkyrie_m3.matches(iface)
+    if p.protocol == 'ninjutso_sora':
+        return ninjutso_sora.matches(iface)
     if p.protocol == 'machenike_m7':
         return machenike_m7.matches(iface)
     if p.protocol == 'eweadn_s9':
         return eweadn_s9.matches(iface)
     if p.protocol == 'mchose_glw':
         return mchose_glw.matches(iface)
-    if p.protocol in ('hecate_g5','hecate_g4','rapoo_v2','sonix_keyboard'):
+    if p.protocol in ('hecate_g5','hecate_g4','hecate_g5_wireless','rapoo_v2','sonix_keyboard'):
         return log_devices.matches(iface,p.protocol)
     if p.protocol == 'mchose_v3':return mv3.matches(iface)
     if p.protocol == 'darmoshark_telink':return dt.matches(iface)
@@ -204,6 +216,10 @@ _io_lock = threading.Lock()
 
 
 def _active_read(dev, iface, protocol):
+    if protocol == 'valkyrie_m3':
+        return valkyrie_m3.read(dev, iface)
+    if protocol == 'ninjutso_sora':
+        return ninjutso_sora.read(dev, iface)
     if protocol == 'machenike_m7':
         return machenike_m7.read(dev, iface)
     if protocol == 'eweadn_s9':
@@ -366,6 +382,11 @@ def read(iface, result_type):
                           detail='尚未收到有效电量，请唤醒设备后刷新')
     if not matches_interface(iface):
         failure.detail = '该接口不是已核实的电量通道'
+        return failure
+    if profile.protocol == 'hecate_g5_wireless':
+        failure.source = '2.4G 接收器识别'
+        failure.detail = log_devices.G5_WIRELESS_NOTE
+        extra['connection'] = '2.4G'
         return failure
     try:
         if profile.protocol == 'incott':

@@ -180,6 +180,8 @@ def receiver_label(iface: HidInterface) -> str:
     profile = battery_catalog.profile_for(iface)
     if profile:
         return profile.model
+    if (iface.vid, iface.pid) == wireless_catalog.SORA_4K_RECEIVER:
+        return wireless_catalog.SORA_4K_NAME
     if (iface.vid, iface.pid) == receiver_catalog.SWITCH_PRO_ID:
         return 'Nintendo Switch Pro Controller 兼容接口'
     return BRAND_VIDS.get(iface.vid, f'未知/其他 (0x{iface.vid:04X})')
@@ -1281,6 +1283,24 @@ def run_interface_probes(dev: HidDevice, iface: HidInterface, emit: EmitFn) -> d
     if iface.reserved:
         emit('probe_skipped', reason='System keyboard/mouse input interface')
         return results
+    identity = (vid, iface.pid)
+    if identity in (wireless_catalog.SORA_4K_RECEIVER, wireless_catalog.SORA_4K_CABLE):
+        if wireless_catalog.route(iface) != 'compx':
+            emit('probe_skipped', reason='Not the Sora 4K wireless management collection')
+            return results
+        merge_probe('sora_4k_receiver', {'identity': {'model': wireless_catalog.SORA_4K_NAME}})
+        try:
+            reply = wireless_catalog.query(dev, iface, 'compx')
+            if reply:
+                (level, status, mv), raw = reply
+                value = {'level_percent': level, 'status': status, 'voltage_mv': mv}
+                merge_probe('monitor_battery_result', {'battery': value})
+                emit('decoded', brand='sora_4k', query='battery', value=value)
+            else:
+                emit('query_no_result', brand='sora_4k', query='battery')
+        except (OSError, ValueError) as exc:
+            emit('query_error', brand='sora_4k', message=str(exc))
+        return results
     if profile:
         merge_probe('wireless_receiver_identity', {'identity': {
             'model': profile.name, 'protocol': profile.protocol,
@@ -1312,9 +1332,17 @@ def run_interface_probes(dev: HidDevice, iface: HidInterface, emit: EmitFn) -> d
         emit('probe_skipped',reason='Smart Tx USB battery command unconfirmed; passive evidence only')
         return results
     profile = battery_catalog.profile_for(iface)
+    if profile and profile.protocol == 'hecate_g5_wireless':
+        if battery_catalog.matches_interface(iface):
+            merge_probe('hecate_g5_wireless_identity', {'identity': {
+                'model': profile.model, 'battery_protocol_verified': False,
+                'note': battery_catalog.log_devices.G5_WIRELESS_NOTE}})
+        emit('probe_skipped', reason='G5 wireless receiver: passive evidence only')
+        return results
     if profile and profile.protocol in ('incott', 'mchose_headset', 'mchose_keyboard', 'mchose_v3', 'darmoshark_telink',
                                        'hecate_g5','hecate_g4','rapoo_v2','sonix_keyboard',
-                                       'mchose_glw', 'eweadn_s9', 'machenike_m7'):
+                                       'mchose_glw', 'eweadn_s9', 'machenike_m7',
+                                       'valkyrie_m3', 'ninjutso_sora'):
         if battery_catalog.matches_interface(iface):
             merge_probe(profile.protocol, {})
             try:

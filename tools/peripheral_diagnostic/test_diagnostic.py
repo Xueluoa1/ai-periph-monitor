@@ -23,6 +23,25 @@ def iface(**kwargs):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_g5_wireless_collections_remain_passive_in_all_mode(self):
+        d = iface(vid=0x35bb, pid=0xa008, path='hid#mi_03&col02', usage_page=0xff02,
+                  usage=2, input_len=64, output_len=64, feature_len=0)
+        dev = Mock()
+        with patch.object(probes.battery_catalog, '_active_read') as active:
+            self.assertTrue(m.should_probe_interface(vars(d), False, set()))
+            summary = probes.run_interface_probes(dev, d, Mock())
+            self.assertFalse(summary['capabilities']['identity']['battery_protocol_verified'])
+            self.assertNotIn('battery', summary['capabilities'])
+            self.assertEqual(m.hid_evidence.query_status([], summary, 'completed'), 'passive_no_report')
+            d.path = 'hid#mi_03&col03'
+            self.assertFalse(m.should_probe_interface(vars(d), True, {0x35bb}))
+            self.assertFalse(probes.run_interface_probes(dev, d, Mock())['capabilities'])
+            active.assert_not_called()
+        dev.write_output.assert_not_called()
+        dev.set_feature_report.assert_not_called()
+        dev.get_feature_report.assert_not_called()
+        dev.read_input.assert_not_called()
+
     def test_switch_log_exports_only_battery_fields(self):
         d = iface(vid=0x057e, pid=0x2009, product='Pro Controller', usage_page=1, usage=5,
                   feature_len=0, path='hid#vid&0002057e_pid&2009#bt')
@@ -110,6 +129,9 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_new_catalog_interfaces_use_monitor_queries_once(self):
         cases=[dict(vid=0x372e,pid=0x1026,usage_page=0xff00,usage=1,input_len=0,output_len=0,feature_len=64),
+               dict(vid=0x249a,pid=0x5c2f,path='hid#mi_02',usage_page=1,usage=0,input_len=33,output_len=0,feature_len=0),
+               dict(vid=0x093a,pid=0xeb02,usage_page=0xff01,usage=1,input_len=0,output_len=0,feature_len=16),
+               dict(vid=0x1915,pid=0xae1c,usage_page=0xffa0,usage=1,input_len=0,output_len=0,feature_len=704),
                dict(vid=0x3837,pid=0x3033,product='MCHOSE G75 V2 2.4G',usage_page=1,usage=0,input_len=65,output_len=65,feature_len=0),
                dict(vid=0x291d,pid=0x385d,usage_page=0xff90,feature_len=0),
                dict(vid=0x3837,pid=0x1014,usage_page=0xff01,feature_len=0),
