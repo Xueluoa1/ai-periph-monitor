@@ -27,6 +27,8 @@ import tray_common as tc
 import ui_theme as ui
 from tray_hover import work_area
 from widget_size import fixed_size
+import widget_text
+import widget_menu
 
 USER32 = tc.USER32
 KERNEL32 = tc.KERNEL32
@@ -51,6 +53,15 @@ WM_CLOSE = 0x0010
 
 USER32.GetParent.restype = ctypes.c_void_p
 USER32.GetParent.argtypes = [ctypes.c_void_p]
+USER32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+USER32.GetWindow.restype = wintypes.HWND
+USER32.GetShellWindow.argtypes = []
+USER32.GetShellWindow.restype = wintypes.HWND
+USER32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+USER32.FindWindowExW.restype = wintypes.HWND
+set_owner = getattr(USER32, 'SetWindowLongPtrW', USER32.SetWindowLongW)
+set_owner.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+set_owner.restype = ctypes.c_ssize_t
 USER32.SetWindowTextW.restype = wintypes.BOOL
 USER32.SetWindowTextW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
 USER32.SetWindowPos.restype = wintypes.BOOL
@@ -73,6 +84,8 @@ MUTED = ui.MUTED
 FONT_TITLE = ("Microsoft YaHei UI", 9, "bold")
 FONT_SUB = ("Microsoft YaHei UI", 8)
 FONT_PCT = ("Segoe UI", 16)
+DEVICE_ICONS = {'mouse': '\ue962', 'keyboard': '\ue765', 'headset': '\ue7f6',
+                'controller': '\ue7fc', 'speaker': '\ue7f5'}
 
 
 def sync_theme_colors():
@@ -98,6 +111,25 @@ def _top_hwnd(widget) -> int:
     return int(parent) if parent else hwnd
 
 
+def _place_above_desktop(hwnd, flags):
+    # Explorer can host the desktop icons in Progman or a separate WorkerW.
+    desktop = USER32.GetShellWindow()
+    if desktop and not USER32.FindWindowExW(desktop, None, 'SHELLDLL_DefView', None):
+        worker = None
+        while worker := USER32.FindWindowExW(None, worker, 'WorkerW', None):
+            if USER32.FindWindowExW(worker, None, 'SHELLDLL_DefView', None):
+                desktop = worker
+                break
+    if not desktop:
+        USER32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags)
+        return
+    above = USER32.GetWindow(desktop, 3)  # GW_HWNDPREV
+    while above and USER32.GetWindow(above, 4) == hwnd:  # skip our owned text surface
+        above = USER32.GetWindow(above, 3)
+    if above != hwnd:
+        USER32.SetWindowPos(hwnd, above or HWND_TOP, 0, 0, 0, 0, flags)
+
+
 def _apply_win32_style(hwnd: int, mode: str, *, title=None) -> None:
     """设置 WS_EX_TOOLWINDOW（隐藏任务栏与 Alt+Tab 图标）并控制桌面层级。"""
     if not hwnd:
@@ -114,7 +146,9 @@ def _apply_win32_style(hwnd: int, mode: str, *, title=None) -> None:
     if mode == "topmost":
         USER32.SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
     else:
-        USER32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, flags)
+        if ex_style & 8:  # WS_EX_TOPMOST
+            USER32.SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+        _place_above_desktop(hwnd, flags)
 
 
 def widget_work_area(x, y):
@@ -152,6 +186,7 @@ def initial_geometry(cfg, scale):
 
 def run_widget() -> int:
     import tkinter as tk
+    from tkinter import ttk
 
     # 单实例锁
     # A competing launch can hold the mutex before its Tk window is visible.
@@ -174,16 +209,22 @@ def run_widget() -> int:
     ui.select_theme(cfg.get('theme', 'light'))
     sync_theme_colors()
     root = tk.Tk()
+    ui.configure(root)
     root.title(tc.WIDGET_TITLE)
     root.protocol('WM_DELETE_WINDOW', root.destroy)
     root.overrideredirect(True)
     root.configure(bg=BG)
-    # The foreground uses a colour key. A separate solid window immediately
-    # underneath paints the background at its own opacity.
-    background = tk.Toplevel(root)
+    # The keyed window carries the straight bars. Text and device symbols use
+    # per-pixel coverage; the scrollbar shares the backdrop's opacity.
+    background = tk.Toplevel(root, name='backdrop')
     background.withdraw()
     background.overrideredirect(True)
     background.configure(bg=BG)
+    ink = tk.Toplevel(root, name='textsurface')
+    ink.withdraw()
+    ink.title('挂件文字')
+    ink.overrideredirect(True)
+    ink.transient(root)
     def opacity(c):
         root.attributes('-transparentcolor', BG, '-alpha', max(20, min(100, int(c['widget_data_alpha']))) / 100)
         background.configure(bg=BG)
@@ -201,20 +242,23 @@ def run_widget() -> int:
     # 顶部标题栏（极简）
     header = tk.Frame(outer, bg=BG)
     header.pack(fill="x", pady=(0, 6))
-    lbl_head = tk.Label(header, text="设备电量", bg=BG, fg=MUTED,
+    lbl_head = tk.Label(header, text="设备电量", bg=BG, fg=BG,
                         font=("Microsoft YaHei UI", 8, "bold"))
     lbl_head.pack(side="left")
-    lbl_pin = tk.Label(header, text="", bg=BG, fg=MUTED, font=("Microsoft YaHei UI", 8))
+    lbl_pin = tk.Label(header, text="", bg=BG, fg=BG, font=("Microsoft YaHei UI", 8))
     lbl_pin.pack(side="right")
 
     # 设备列表容器
     viewport = tk.Frame(outer, bg=BG)
     viewport.pack(fill='both', expand=True)
     canvas = tk.Canvas(viewport, bg=BG, highlightthickness=0, height=1, width=1)
-    scrollbar = tk.Scrollbar(viewport, orient='vertical', command=canvas.yview,
-                            bg=ui.RAISED, troughcolor=BG, activebackground=ui.LINE)
+    scrollbar = ttk.Scrollbar(background, orient='vertical', command=canvas.yview)
+    scroll_slot = tk.Frame(viewport, bg=BG, width=scrollbar.winfo_reqwidth())
     canvas.pack(side='left', fill='both', expand=True)
-    canvas.configure(yscrollcommand=scrollbar.set)
+    def scrolled(first, last):
+        scrollbar.set(first, last)
+        schedule_paint()
+    canvas.configure(yscrollcommand=scrolled)
     items_frame = tk.Frame(canvas, bg=BG)
     content_item = canvas.create_window(0, 0, anchor='nw', window=items_frame)
     canvas.bind('<Configure>', lambda e: canvas.itemconfigure(content_item, width=max(1, e.width)))
@@ -224,6 +268,8 @@ def run_widget() -> int:
             canvas.yview_scroll(-int(event.delta / 120), 'units')
         return 'break'
     root.bind('<MouseWheel>', wheel)
+    background.bind('<MouseWheel>', wheel)
+    ink.bind('<MouseWheel>', wheel)
 
     state = {
         "busy": False,
@@ -237,25 +283,111 @@ def run_widget() -> int:
     }
     q: "queue.Queue[list[bt.DiscoveredReading]]" = queue.Queue()
 
+    def position_ink(handle, x, y):
+        above = USER32.GetWindow(state['hwnd'], 3)  # GW_HWNDPREV
+        flags = SWP_NOSIZE | SWP_NOACTIVATE | 0x0200  # SWP_NOOWNERZORDER
+        if above == handle:
+            flags |= 0x0004  # SWP_NOZORDER
+        USER32.SetWindowPos(handle, above or 0, x, y, 0, 0, flags)
+
+    def sync_handles(rect):
+        # Tk can replace a transient's outer HWND on map or a style change.
+        owner, handle = _top_hwnd(root), _top_hwnd(ink)
+        if (owner, handle) != state.get('text_windows'):
+            if state['hwnd'] != owner:
+                state['hwnd'] = owner
+                _apply_win32_style(owner, state['cfg'].get('widget_mode', 'desktop'))
+            set_owner(handle, -8, owner)  # GWLP_HWNDPARENT is the popup owner.
+            style = USER32.GetWindowLongW(handle, GWL_EXSTYLE)
+            USER32.SetWindowLongW(handle, GWL_EXSTYLE, style | 0x80000 | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+            position_ink(handle, rect[0], rect[1])
+            state['text_windows'] = (owner, handle)
+            state.pop('text_signature', None)
+        return handle
+
+    def paint_text():
+        state['paint_pending'] = False
+        if not state.get('ink_ready'):
+            return
+        rect = window_rect(root)
+        handle = sync_handles(rect)
+        x, y = root.winfo_rootx(), root.winfo_rooty()
+        full = (0, 0, rect[2] - rect[0], rect[3] - rect[1])
+        cx, cy = canvas.winfo_rootx() - x, canvas.winfo_rooty() - y
+        clip = (cx, cy, cx + canvas.winfo_width(), cy + canvas.winfo_height())
+        labels = [(lbl_head, MUTED, full), (lbl_pin, MUTED, full)]
+        for row in state['rows'].values():
+            if row['signature']:
+                labels.extend(((row['glyph'], FG, clip), (row['title'], FG, clip), (row['sub'], MUTED, clip),
+                               (row['percent'], row['signature'][3], clip)))
+        runs = []
+        for label, color, area in labels:
+            text = label.cget('text')
+            if not text or not label.winfo_ismapped():
+                continue
+            pad = label.winfo_pixels(label.cget('padx'))
+            pady = label.winfo_pixels(label.cget('pady'))
+            left, top = label.winfo_rootx() - x + pad, label.winfo_rooty() - y + pady
+            width, height = label.winfo_width() - pad * 2, label.winfo_height() - pady * 2
+            if width <= 0 or height <= 0 or top >= area[3] or top + height <= area[1]:
+                continue
+            font = root.tk.splitlist(label.cget('font'))
+            size = int(font[1])
+            pixels = -size if size < 0 else root.winfo_fpixels(f'{size}p')
+            run = widget_text.TextRun(text, font[0], pixels, 'bold' in font, color, width, height,
+                                      str(label.cget('anchor')) == 'e', bool(label.winfo_pixels(label.cget('wraplength'))))
+            runs.append((run, left, top, area))
+        alpha = max(20, min(100, int(state['cfg']['widget_data_alpha'])))
+        signature = (full, runs, alpha)
+        if signature != state.get('text_signature'):
+            widget_text.paint(handle, rect, runs, alpha)
+            state['text_signature'] = signature
+
+        if scroll_slot.winfo_ismapped():
+            scrollbar.place(x=scroll_slot.winfo_rootx()-x, y=scroll_slot.winfo_rooty()-y,
+                            width=scroll_slot.winfo_width(), height=scroll_slot.winfo_height())
+        else:
+            scrollbar.place_forget()
+
+    def schedule_paint():
+        if state.get('ink_ready') and not state.get('paint_pending'):
+            state['paint_pending'] = True
+            root.after_idle(paint_text)
+
     def align_background(event=None):
-        if not state['hwnd'] or (event is not None and event.widget is not root):
+        if not state['hwnd']:
+            return
+        schedule_paint()
+        if event is not None and event.widget is not root:
             return
         x, y, right, bottom = window_rect(root)
+        handle = sync_handles((x, y, right, bottom)) if state.get('ink_ready') else None
         USER32.SetWindowPos(_top_hwnd(background), state['hwnd'], x, y,
                             right - x, bottom - y, SWP_NOACTIVATE)
+        if handle:
+            if state.get('ink_geometry') != (x, y, right, bottom):
+                state['ink_geometry'] = (x, y, right, bottom)
+                ink.geometry(f'{right-x}x{bottom-y}+{x}+{y}')
+            position_ink(handle, x, y)
     root.bind('<Configure>', align_background, add='+')
+    def restore_layers():
+        state.pop('text_signature', None)
+        align_background()
+
+    ink.bind('<Map>', lambda _event: restore_layers(), add='+')
 
     def update_pin_badge():
         c = state["cfg"]
         mode_txt = "置顶" if c.get("widget_mode") == "topmost" else "桌面固定"
         lock_txt = " · 已锁定" if c.get("widget_locked") else ""
         lbl_pin.configure(text=f"{mode_txt}{lock_txt}")
+        schedule_paint()
 
     update_pin_badge()
 
     # 拖拽逻辑
     def on_drag_start(event):
-        if state["cfg"].get("widget_locked"):
+        if state["cfg"].get("widget_locked") or event.widget is scrollbar:
             return
         x, y, _, _ = window_rect(root)
         state["drag_x"] = event.x_root - x
@@ -263,14 +395,14 @@ def run_widget() -> int:
         state["dragging"] = True
 
     def on_drag_motion(event):
-        if state["cfg"].get("widget_locked"):
+        if not state.get("dragging"):
             return
         nx = event.x_root - state["drag_x"]
         ny = event.y_root - state["drag_y"]
         root.geometry(f"+{nx}+{ny}")
 
     def on_drag_end(_event):
-        if state["cfg"].get("widget_locked"):
+        if not state.get("dragging"):
             return
         c = tc.load_config()
         root.update_idletasks()
@@ -287,7 +419,7 @@ def run_widget() -> int:
         w.bind("<ButtonPress-1>", on_drag_start)
         w.bind("<B1-Motion>", on_drag_motion)
         w.bind("<ButtonRelease-1>", on_drag_end)
-        w.bind("<Button-3>", on_context_menu)
+        w.bind("<ButtonRelease-3>", on_context_menu)
         w.bind("<Double-Button-1>", lambda _e: open_main_panel())
 
     def configure_changed(widget, **options):
@@ -301,11 +433,13 @@ def run_widget() -> int:
         row = tk.Frame(items_frame, bg=CARD_BG, padx=10, pady=5 if compact else 7)
         top = tk.Frame(row, bg=CARD_BG)
         top.pack(fill="x")
-        glyph = ui.DeviceGlyph(top, size=20 if compact else 26, bg=CARD_BG)
+        icon_size = round((20 if compact else 26) * ui.scale(root))
+        glyph = tk.Label(top, bg=CARD_BG, fg=CARD_BG, padx=0, pady=0, bd=0,
+                         font=('Segoe MDL2 Assets', -icon_size))
         glyph.pack(side="left", padx=(0, 8))
         left = tk.Frame(top, bg=CARD_BG)
         left.pack(side="left", fill="x", expand=True)
-        title = tk.Label(left, bg=CARD_BG, fg=FG, font=FONT_TITLE, anchor="w",
+        title = tk.Label(left, bg=CARD_BG, fg=CARD_BG, font=FONT_TITLE, anchor="w",
                          wraplength=round((120 if compact else 150)*ui.scale(root)), justify="left")
         title.pack(anchor="w")
         left.bind('<Configure>', lambda e: title.configure(wraplength=max(40, e.width)))
@@ -317,9 +451,9 @@ def run_widget() -> int:
                                height=metrics.metrics("linespace")+4)
         percent_box.pack(side="right", padx=(6, 0), before=glyph)
         percent_box.pack_propagate(False)
-        percent = tk.Label(percent_box, bg=CARD_BG, fg=MUTED, font=percent_font, anchor="e")
+        percent = tk.Label(percent_box, bg=CARD_BG, fg=CARD_BG, font=percent_font, anchor="e")
         percent.pack(fill="both", expand=True)
-        sub = tk.Label(left, bg=CARD_BG, fg=MUTED, font=FONT_SUB, anchor="w")
+        sub = tk.Label(left, bg=CARD_BG, fg=CARD_BG, font=FONT_SUB, anchor="w")
         bar = tk.Frame(row, bg=ui.LINE, height=4)
         bar.pack_propagate(False)
         fill = tk.Frame(bar, bg=MUTED, height=4)
@@ -393,10 +527,10 @@ def run_widget() -> int:
             if previous is None or previous[0] != title:
                 configure_changed(row["title"], text=title)
                 layout_changed = True
-            configure_changed(row["percent"], text=percent, fg=color)
+            configure_changed(row["percent"], text=percent)
             configure_changed(row["sub"], text=sub)
             if previous is None or previous[-1] != kind:
-                row["glyph"].draw(kind)
+                configure_changed(row['glyph'], text=DEVICE_ICONS.get(kind, DEVICE_ICONS['mouse']))
             if previous is None or previous[3:5] != signature[3:5]:
                 configure_changed(row["fill"], bg=color)
                 if value:
@@ -404,6 +538,7 @@ def run_widget() -> int:
                 else:
                     row["fill"].place_forget()
             row["signature"] = signature
+            schedule_paint()
         for key in list(rows):
             if key not in ordered:
                 rows.pop(key)["frame"].destroy()
@@ -431,10 +566,10 @@ def run_widget() -> int:
             # Set width first, allowing device names to wrap before measuring height.
             if root.winfo_width() != cur_w:
                 root.geometry(f'{cur_w}x{root.winfo_height()}+{x}+{y}')
-            if size and not scrollbar.winfo_manager():
-                scrollbar.pack(side='right', fill='y', before=canvas)
-            elif not size and scrollbar.winfo_manager():
-                scrollbar.pack_forget()
+            if size and not scroll_slot.winfo_manager():
+                scroll_slot.pack(side='right', fill='y', before=canvas)
+            elif not size and scroll_slot.winfo_manager():
+                scroll_slot.pack_forget()
             root.update_idletasks()
             content_height = items_frame.winfo_reqheight()
             canvas.configure(height=content_height)
@@ -446,7 +581,7 @@ def run_widget() -> int:
             if window_rect(root) != (nx, ny, nx + cur_w, ny + req_h):
                 root.geometry(f"{cur_w}x{req_h}+{nx}+{ny}")
                 root.update_idletasks()
-                align_background()
+            align_background()
 
     def open_main_panel():
         hwnd = tc.ui_hwnd()
@@ -502,57 +637,38 @@ def run_widget() -> int:
         tc.post_to_tray(tc.MSG_RELOAD)
         root.destroy()
 
-    # 右键快捷菜单
-    menu = tk.Menu(root, tearoff=0, bg=ui.PANEL, fg=FG, activebackground=ui.GREEN,
-                   activeforeground="#ffffff", font=("Microsoft YaHei UI", 9))
-
     def on_context_menu(event):
-        for submenu in menu.winfo_children():
-            submenu.destroy()
-        menu.delete(0, "end")
         c = tc.load_config()
-        state["cfg"] = c
-        menu.add_command(label="立即刷新电量", command=refresh_now)
-        menu.add_command(label="打开主界面（双击挂件）", command=open_main_panel)
-        menu.add_command(label="测试低电量通知", command=lambda: tc.post_to_tray(tc.MSG_TEST_NOTIFY))
-        menu.add_separator()
-        compact_on = bool(c.get("widget_compact", False))
-        menu.add_command(
-            label=("✓ " if compact_on else "   ") + "紧凑胶囊模式（单行精简）",
-            command=toggle_compact,
-        )
         is_top = c.get("widget_mode") == "topmost"
-        menu.add_command(
-            label=("✓ " if not is_top else "   ") + "固定在桌面底层（不遮挡窗口）",
-            command=lambda: toggle_mode("desktop"),
-        )
-        menu.add_command(
-            label=("✓ " if is_top else "   ") + "始终置顶悬浮",
-            command=lambda: toggle_mode("topmost"),
-        )
-        locked = bool(c.get("widget_locked"))
-        menu.add_command(
-            label=("✓ " if locked else "   ") + "锁定挂件位置（防误触）",
-            command=toggle_lock,
-        )
-        menu.add_separator()
+        entries = [
+            ("立即刷新电量", refresh_now),
+            ("打开主界面（双击挂件）", open_main_panel),
+            ("测试低电量通知", lambda: tc.post_to_tray(tc.MSG_TEST_NOTIFY)), None,
+            ("紧凑胶囊模式（单行精简）", toggle_compact, bool(c.get("widget_compact"))),
+            ("固定在桌面底层（不遮挡窗口）", lambda: toggle_mode("desktop"), not is_top),
+            ("始终置顶悬浮", lambda: toggle_mode("topmost"), is_top),
+            ("锁定挂件位置（防误触）", toggle_lock, bool(c.get("widget_locked"))), None,
+        ]
         for label, key, minimum in (('背景透明度', 'widget_background_alpha', 0),
                                     ('数据透明度', 'widget_data_alpha', 20)):
-            choices = tk.Menu(menu, tearoff=0)
             current = int(c[key])
-            for val in sorted({minimum, 40, 60, 80, 100, current}):
-                choices.add_command(label=('✓ ' if val == current else '') + f'{val}%',
-                                    command=lambda k=key, v=val: set_alpha(k, v))
-            menu.add_cascade(label=label, menu=choices)
-        menu.add_separator()
-        menu.add_command(label="关闭桌面挂件", command=close_widget)
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+            choices = [(f'{v}%', lambda k=key, val=v: set_alpha(k, val), v == current)
+                       for v in sorted({minimum, 40, 60, 80, 100, current})]
+            entries.append((label, choices))
+        entries.extend((None, ("关闭桌面挂件", close_widget)))
+        action = widget_menu.pick_action(_top_hwnd(root), event.x_root, event.y_root, entries)
+        if action is not close_widget:
+            # Opening the native menu activates its owner. Return the three
+            # layers to their configured band once the menu has released it.
+            _apply_win32_style(_top_hwnd(root), state["cfg"].get("widget_mode", "desktop"))
+            root.after_idle(restore_layers)
+        if action:
+            action()
+        return 'break'
 
     bind_drag(outer)
     bind_drag(background)
+    bind_drag(ink)
     bind_drag(header)
     bind_drag(lbl_head)
     bind_drag(lbl_pin)
@@ -569,8 +685,11 @@ def run_widget() -> int:
 
     def refresh_now(force=True):
         if state["busy"]:
+            if force and not state.get('collecting_forced'):
+                state['force_pending'] = True
             return
         state["busy"] = True
+        state['collecting_forced'] = force
         threading.Thread(target=worker, args=(force,), daemon=True).start()
 
     def init_win32():
@@ -582,6 +701,9 @@ def run_widget() -> int:
         _apply_win32_style(_top_hwnd(background), state["cfg"].get("widget_mode", "desktop"), title='挂件背景')
         USER32.SetWindowTextW(int(root.winfo_id()), tc.WIDGET_TITLE)
         _apply_win32_style(hwnd, state["cfg"].get("widget_mode", "desktop"))
+        ink.geometry(root.geometry())
+        ink.deiconify()
+        state['ink_ready'] = True
         align_background()
         render_readings(shared.readings_from(shared.load_snapshot()))
         refresh_now(force=False)
@@ -598,6 +720,10 @@ def run_widget() -> int:
                 snapshot = shared.load_snapshot()
                 state['shared_revision'] = snapshot['revision']
                 render_readings(shared.readings_from(snapshot) if snapshot['revision'] else readings)
+                if state.pop('collecting_forced', False):
+                    restore_layers()
+                if state.pop('force_pending', False):
+                    refresh_now()
         except queue.Empty:
             pass
 
@@ -646,7 +772,7 @@ def run_widget() -> int:
                     or c.get('widget_devices') != old.get('widget_devices')
                     or c.get('hidden_devices') != old.get('hidden_devices')
                     or c.get('custom_models') != old.get('custom_models')
-                    or any(c.get(key) != old.get(key) for key in ('widget_size_mode', 'widget_width', 'widget_height'))):
+                    or any(c.get(key) != old.get(key) for key in ('theme', 'widget_size_mode', 'widget_width', 'widget_height'))):
                 render_readings(state.get("last_readings") or [])
 
         interval = max(30, int(state["cfg"].get("interval", 60)))

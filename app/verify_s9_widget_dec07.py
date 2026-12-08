@@ -175,6 +175,62 @@ class OtherDevices(unittest.TestCase):
 
 
 class WidgetTests(unittest.TestCase):
+    def test_menu_repaints_without_focus_or_another_click(self):
+        import tkinter as tk
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        config = dict(tc.DEFAULT_CONFIG, desktop_widget=True, widget_compact=False,
+                      widget_mode='desktop', widget_background_alpha=0)
+        reading = battery.DiscoveredReading('test', '测试键盘', '2.4G', level=48, status='放电中')
+        snapshot = shared.merge_snapshot(shared.empty_snapshot(), [reading], 100)
+        timers = {}
+        after = root.after
+        with ExitStack() as stack:
+            def mock(obj, name, **kw):
+                return stack.enter_context(patch.object(obj, name, **kw))
+            mock(tk, 'Tk', return_value=root)
+            mock(widget, 'MUTEX_WIDGET', new='Local\\WidgetMenu'+uuid4().hex)
+            mock(tc, 'load_config', side_effect=lambda: dict(config))
+            mock(tc, 'save_config', side_effect=config.update)
+            mock(tc, 'is_tray_running', return_value=True)
+            mock(shared, 'load_snapshot', return_value=snapshot)
+            collect = mock(shared, 'collect', return_value=snapshot)
+            # Finish each worker deterministically; pump still consumes the queue.
+            mock(widget.threading, 'Thread', side_effect=lambda target, args, daemon:
+                 SimpleNamespace(start=lambda: target(*args)))
+            mock(root, 'mainloop')
+            mock(root, 'after', side_effect=lambda ms, fn: after(ms, fn) if ms == 'idle'
+                 else timers.update({fn.__name__:fn}))
+            errors = mock(root, 'report_callback_exception')
+            paint = mock(widget.widget_text, 'paint', wraps=widget.widget_text.paint)
+            mock(widget.widget_menu.user, 'SetForegroundWindow')
+            select = mock(widget.widget_menu.user, 'TrackPopupMenu')
+            widget.run_widget()
+            timers['init_win32']()
+            root.update()
+            back = root.nametowidget('.backdrop')
+
+            def choose(command):
+                select.return_value = command
+                paint.reset_mock()
+                back.lift()
+                back.event_generate('<ButtonRelease-3>', x=10, y=10)
+                root.update()
+                self.assertTrue(paint.called)
+                return [entry[0].text for entry in paint.call_args.args[2]]
+
+            self.assertIn('48%', choose(1))  # same snapshot, startup scan still busy
+            timers['pump']()
+            self.assertEqual([c.kwargs['force'] for c in collect.call_args_list], [False, True])
+            for compact in (True, False):
+                runs = choose(4)
+                self.assertEqual(config['widget_compact'], compact)
+                self.assertIn('48%', runs)
+                self.assertIn('测试键盘', runs)
+                self.assertEqual('放电中' in runs, not compact)
+            self.assertIn('48%', choose(0))  # dismiss without a selection
+            errors.assert_not_called()
+
     def test_legacy_alpha_migration_preserves_explicit_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'config.json'
@@ -191,6 +247,7 @@ class WidgetTests(unittest.TestCase):
                       widget_background_alpha=0, widget_data_alpha=20)
         data = shared.empty_snapshot()
         timers = {}
+        real_after = root.after
         with ExitStack() as stack:
             def mock(obj, name, **kw):
                 return stack.enter_context(patch.object(obj,name,**kw))
@@ -200,12 +257,20 @@ class WidgetTests(unittest.TestCase):
             mock(shared,'load_snapshot',side_effect=lambda:data)
             mock(shared,'collect',side_effect=lambda **kwargs:data)
             mock(root,'mainloop')
-            mock(root,'after',side_effect=lambda ms,fn: timers.update({fn.__name__:fn}))
+            mock(root,'after',side_effect=lambda ms,fn: real_after(ms,fn) if ms == 'idle'
+                 else timers.update({fn.__name__:fn}))
+            errors = mock(root,'report_callback_exception')
+            painter = mock(widget.widget_text,'paint',wraps=widget.widget_text.paint)
             widget.run_widget()
             root.update_idletasks()
             timers['init_win32']()
             root.update()
-            back, = [w for w in root.winfo_children() if isinstance(w,tk.Toplevel)]
+            back = root.nametowidget('.backdrop')
+            ink = root.nametowidget('.textsurface')
+            self.assertEqual(widget.window_rect(root), widget.window_rect(ink))
+            self.assertTrue(painter.called)
+            self.assertEqual(painter.call_args.args[-1],20)
+            self.assertIn('设备电量',[entry[0].text for entry in painter.call_args.args[2]])
             self.assertAlmostEqual(float(back.attributes('-alpha')), 0, places=2)
             self.assertAlmostEqual(float(root.attributes('-alpha')), .2, places=2)
             self.assertTrue(root.attributes('-transparentcolor'))
@@ -214,6 +279,8 @@ class WidgetTests(unittest.TestCase):
             timers['pump']()
             self.assertAlmostEqual(float(back.attributes('-alpha')), .63, places=2)
             self.assertAlmostEqual(float(root.attributes('-alpha')), 1, places=2)
+            root.update()
+            self.assertEqual(painter.call_args.args[-1],100)
             # Exercise an actual secondary monitor when Windows reports one.
             from ctypes import wintypes
             displays = []
@@ -237,6 +304,7 @@ class WidgetTests(unittest.TestCase):
                 root.update()
                 self.assertEqual(widget.window_rect(root)[:2], (x,y))
                 self.assertEqual(widget.window_rect(root), widget.window_rect(back))
+                self.assertEqual(widget.window_rect(root), widget.window_rect(ink))
             for index, (left, right, x) in enumerate([(-1920,0,-900),(1920,3840,1950)]):
                 # Replay a foreground window on a secondary display on single-monitor CI.
                 rect = (x, 100, x + root.winfo_width(), 101 + root.winfo_height())
@@ -252,6 +320,34 @@ class WidgetTests(unittest.TestCase):
                     for call in geometry.call_args_list:
                         self.assertTrue(call.args[0].endswith(f'+{x}+100'), call)
                 root.update_idletasks()
+            from tkinter import ttk
+            config.update(widget_size_mode='fixed',widget_width=280,widget_height=180)
+            devices = [battery.DiscoveredReading(str(i),'键盘','2.4G',level=80) for i in range(6)]
+            data = shared.merge_snapshot(data,devices,300)
+            timers['pump']()
+            root.update()
+            bar, = [child for child in back.winfo_children() if isinstance(child,ttk.Scrollbar)]
+            self.assertTrue(bar.winfo_ismapped())
+            self.assertEqual(str(bar.cget('orient')), 'vertical')
+            self.assertEqual(ttk.Style(root).lookup('Vertical.TScrollbar','background'),'#00b88a')
+            before = bar.get()
+            bar.tk.call(*bar.tk.splitlist(bar['command']),'moveto',0.8)
+            root.update()
+            self.assertGreater(bar.get()[0],before[0])
+            config.update(widget_background_alpha=0,widget_data_alpha=80)
+            timers['pump']()
+            root.update()
+            self.assertEqual(float(back.attributes('-alpha')),0)
+            self.assertEqual(painter.call_args.args[-1],80)
+            before = bar.get()
+            ink.event_generate('<MouseWheel>',delta=120)
+            root.update()
+            self.assertLess(bar.get()[0],before[0])
+            config.update(widget_size_mode='auto')
+            timers['pump']()
+            root.update()
+            self.assertFalse(bar.winfo_ismapped())
+            errors.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -2,7 +2,7 @@
 
 Windows 无线外设电量监测与配置工具，提供主界面、任务栏数字电量、桌面挂件和低电量提醒。针对已适配设备提供 DPI、回报率和部分灯光配置；另附独立的多品牌 HID 诊断工具。
 
-主程序 **v1.0.6** 新增前行者 S9 Pro 无线 DPI 和回报率设置、ROG 游侠 RX TKL 接收器电量查询及迈从 A7 Ultra (RE) 识别。桌面挂件支持独立调整背景和数据透明度。配套诊断工具为 **v1.5.1**，构建标识为 `20261207-s9-widget`。[适配和验证范围](docs/适配说明-20261207.md)
+主程序 **v1.0.6** 的 12 月 8 日修订版改善透明挂件文字的抗锯齿效果，修复右键切换样式或刷新后需要点击桌面才显示内容的问题。配套诊断工具为 **v1.5.1**，构建标识为 `20261207-s9-widget`。[近期外设适配和验证范围](docs/适配说明-20261207.md)
 
 
 **作者：雪落a · B站 ID：雪落a77 · 个人站：https://xueluo.online**
@@ -28,7 +28,7 @@ Windows 无线外设电量监测与配置工具，提供主界面、任务栏数
 
 ## 下载与运行
 
-下载 `ai-periph-monitor-v1.0.6-portable.zip`，解压后运行 `无线外设电量监视器-v1.0.6.exe`。同页提供单文件 EXE 和 v1.5.1 诊断工具。[GitHub Releases](https://github.com/Xueluoa1/ai-periph-monitor/releases)
+解压 `ai-periph-monitor-v1.0.6-portable.zip` 后运行 `无线外设电量监视器-v1.0.6.exe`，也可以直接运行单文件 EXE。[已发布版本](https://github.com/Xueluoa1/ai-periph-monitor/releases)
 
 - 默认启动主界面和托盘；托盘、挂件及设备设置可在界面中管理。
 - `--ui` 打开主界面；`--tray` 启动托盘；`--widget` 启动挂件。
