@@ -29,6 +29,7 @@ def _add(vid, protocol, models):
 
 _add(0x0B05, 'rog_harpe2', {0x1AD0: 'ROG 龙鳞 ACE 2 / SPEEDNOVA 8K 鼠标'})
 _add(0x0B05, 'rog_pelta', {0x1B84: 'ROG PELTA（破风）无线耳机'})
+_add(0x0B05, 'rog_scope_rx_tkl', {0x1A07: 'ROG 游侠 RX TKL 无线键盘'})
 _add(0x1532, 'barracuda_x_voltage', {0x0550: '雷蛇 Razer Barracuda X（梭鱼 X）耳机'})
 # 1A05 is reported as cable mode by hardware evidence; conflicting catalogs
 # are insufficient to register it as a wireless receiver.
@@ -166,6 +167,8 @@ def matches(iface):
         return barracuda_x.matches(iface)
     if p.protocol == 'vgn3_master':
         return (page,usage,inp,out)==(0xFF02,2,17,17)
+    if p.protocol == 'rog_scope_rx_tkl':
+        return (page, usage, inp, out) == (0xFF00, 1, 65, 65) and 'mi_01' in iface.path.lower()
     if p.protocol in ('rog_harpe2', 'rog_pelta'):
         page_expected = 0xFF01 if p.protocol == 'rog_harpe2' else 0xFF00
         return (page, usage, inp, out) == (page_expected, 1, 64, 64)
@@ -224,6 +227,12 @@ def _steps(value, status):
 def decode(protocol, raw):
     """Reject unrelated, truncated, offline, invalid and request-echo reports."""
     r = bytes(raw or b'')
+    if protocol == 'rog_scope_rx_tkl':
+        if len(r) == 65 and r[0] == 0:
+            r = r[1:]
+        if len(r) != 64 or r[:2] != b'\x12\x01' or not any(r[2:11]):
+            return None
+        return _percentage(r[5], {0: 'discharging', 1: 'charging'}.get(r[8], 'unknown'))
     if protocol in ('rog_harpe2', 'rog_pelta'):
         rid = 3 if protocol == 'rog_harpe2' else 0xCC
         if (len(r) != 64 or r[:3] != bytes((rid, 0x12, 7))
@@ -397,6 +406,10 @@ def query(dev, iface):
         mv,raw=result
         return Reading(level=None,label=f'{mv/1000:.2f}V',voltage_mv=mv,raw=raw)
     parse = lambda raw: decode(protocol, raw)
+    if protocol == 'rog_scope_rx_tkl':
+        packet = b'\0\x12\x01'.ljust(iface.output_len, b'\0')
+        result, raw = _input_query(dev, iface, packet, parse)
+        return replace(result, raw=raw) if result else None
     if protocol in ('rog_harpe2', 'rog_pelta'):
         rid = 3 if protocol == 'rog_harpe2' else 0xCC
         packet = bytes((rid, 0x12, 7)).ljust(64, b'\0')

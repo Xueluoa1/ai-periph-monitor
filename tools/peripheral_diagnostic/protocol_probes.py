@@ -1081,6 +1081,23 @@ def _mchose_v2_query(dev: HidDevice, emit: EmitFn, label: str, report_id: int, s
 
 
 def probe_mchose(dev: HidDevice, iface: HidInterface, emit: EmitFn) -> dict:
+    named = wireless_catalog.named_a7_re_receiver(iface)
+    checked = (iface.vid == 0x5253 and iface.pid == 0x1020 and
+               wireless_catalog.route(iface) == 'mchose_checked')
+    if named or checked or (iface.vid == 0x3837 and iface.pid in (0x1020, 0x1021)
+                 and iface.usage == 1 and iface.feature_len >= 21):
+        try:
+            reply = wireless_catalog.query(dev, iface, 'mchose_checked' if checked else 'mchose')
+            if reply:
+                (level, status, _), raw = reply
+                if named or wireless_catalog.paired_a7_re(raw, iface):
+                    value = {'level_percent': level, 'status': status, 'model': 'MCHOSE A7 Ultra (RE)'}
+                    emit('decoded', brand='mchose', label='battery', value=value)
+                    return {'battery': value}
+        except (OSError, ValueError) as exc:
+            emit('query_error', brand='mchose', message=str(exc))
+        if named or checked:
+            return {}
     summary: dict = {"brand": "MCHOSE (迈从)"}
     if (iface.vid,iface.pid)==(0x5253,0x1020):
         emit('probe_skipped',reason='AX5 V2 uses another protocol; V2 Feature 11/12 queries disabled')
@@ -1351,6 +1368,19 @@ def run_interface_probes(dev: HidDevice, iface: HidInterface, emit: EmitFn) -> d
                     value = {'level_percent': parsed[0], 'status': parsed[1], 'model': parsed[2]}
                     merge_probe('monitor_battery_result', {'battery': value})
                     emit('decoded', brand=profile.protocol, label='battery', value=value)
+                    if profile.protocol == 'eweadn_s9':
+                        import eweadn_settings as s9
+                        if parsed[2] == s9.NAME:
+                            try:
+                                state = s9.read_device(dev, iface, None)
+                                settings = {
+                                    'dpi': {'stages': state.stages, 'active_stage': state.active + 1},
+                                    'polling_rate': {'polling_rate_hz': state.protocol_data.rate}}
+                                for label, value in settings.items():
+                                    emit('decoded', brand='s9_pro_settings', label=label, value=value)
+                                merge_probe('s9_pro_settings', settings)
+                            except (OSError, ValueError) as exc:
+                                emit('query_error', brand='s9_pro_settings', message=str(exc))
                 else:
                     emit('query_no_result', brand=profile.protocol, query='battery')
             except (OSError, ValueError) as exc:

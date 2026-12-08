@@ -36,6 +36,7 @@ KERNEL32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWS
 GWL_EXSTYLE = -20
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_APPWINDOW = 0x00040000
+WS_EX_NOACTIVATE = 0x08000000
 
 HWND_TOP = 0
 HWND_BOTTOM = 1
@@ -97,13 +98,15 @@ def _top_hwnd(widget) -> int:
     return int(parent) if parent else hwnd
 
 
-def _apply_win32_style(hwnd: int, mode: str) -> None:
+def _apply_win32_style(hwnd: int, mode: str, *, title=None) -> None:
     """设置 WS_EX_TOOLWINDOW（隐藏任务栏与 Alt+Tab 图标）并控制桌面层级。"""
     if not hwnd:
         return
-    USER32.SetWindowTextW(hwnd, tc.WIDGET_TITLE)
+    USER32.SetWindowTextW(hwnd, tc.WIDGET_TITLE if title is None else title)
     ex_style = USER32.GetWindowLongW(hwnd, GWL_EXSTYLE)
     new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW
+    if title is not None:
+        new_style |= WS_EX_NOACTIVATE
     if new_style != ex_style:
         USER32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
 
@@ -116,6 +119,14 @@ def _apply_win32_style(hwnd: int, mode: str) -> None:
 
 def widget_work_area(x, y):
     return work_area((x, y, x + 1, y + 1))
+
+
+def window_rect(root):
+    rect = wintypes.RECT()
+    if USER32.GetWindowRect(ctypes.c_void_p(_top_hwnd(root)), ctypes.byref(rect)):
+        return rect.left, rect.top, rect.right, rect.bottom
+    x, y = root.winfo_rootx(), root.winfo_rooty()
+    return x, y, x + root.winfo_width(), y + root.winfo_height()
 
 
 def fit_position(x, y, width, height, area):
@@ -166,10 +177,18 @@ def run_widget() -> int:
     root.title(tc.WIDGET_TITLE)
     root.protocol('WM_DELETE_WINDOW', root.destroy)
     root.overrideredirect(True)
-    root.configure(bg=BORDER)
-
-    alpha = max(50, min(100, int(cfg.get("widget_alpha", 92)))) / 100.0
-    root.attributes("-alpha", alpha)
+    root.configure(bg=BG)
+    # The foreground uses a colour key. A separate solid window immediately
+    # underneath paints the background at its own opacity.
+    background = tk.Toplevel(root)
+    background.withdraw()
+    background.overrideredirect(True)
+    background.configure(bg=BG)
+    def opacity(c):
+        root.attributes('-transparentcolor', BG, '-alpha', max(20, min(100, int(c['widget_data_alpha']))) / 100)
+        background.configure(bg=BG)
+        background.attributes('-alpha', max(0, min(100, int(c['widget_background_alpha']))) / 100)
+    opacity(cfg)
     if cfg.get("widget_mode") == "topmost":
         root.attributes("-topmost", True)
 
@@ -218,6 +237,14 @@ def run_widget() -> int:
     }
     q: "queue.Queue[list[bt.DiscoveredReading]]" = queue.Queue()
 
+    def align_background(event=None):
+        if not state['hwnd'] or (event is not None and event.widget is not root):
+            return
+        x, y, right, bottom = window_rect(root)
+        USER32.SetWindowPos(_top_hwnd(background), state['hwnd'], x, y,
+                            right - x, bottom - y, SWP_NOACTIVATE)
+    root.bind('<Configure>', align_background, add='+')
+
     def update_pin_badge():
         c = state["cfg"]
         mode_txt = "置顶" if c.get("widget_mode") == "topmost" else "桌面固定"
@@ -230,8 +257,10 @@ def run_widget() -> int:
     def on_drag_start(event):
         if state["cfg"].get("widget_locked"):
             return
-        state["drag_x"] = event.x_root - root.winfo_x()
-        state["drag_y"] = event.y_root - root.winfo_y()
+        x, y, _, _ = window_rect(root)
+        state["drag_x"] = event.x_root - x
+        state["drag_y"] = event.y_root - y
+        state["dragging"] = True
 
     def on_drag_motion(event):
         if state["cfg"].get("widget_locked"):
@@ -244,13 +273,15 @@ def run_widget() -> int:
         if state["cfg"].get("widget_locked"):
             return
         c = tc.load_config()
-        c["widget_x"] = root.winfo_x()
-        c["widget_y"] = root.winfo_y()
+        root.update_idletasks()
+        c["widget_x"], c["widget_y"], _, _ = window_rect(root)
+        state["dragging"] = False
         c["widget_position_saved"] = True
         tc.save_config(c)
         state["cfg"] = c
         if state["hwnd"]:
             _apply_win32_style(state["hwnd"], c.get("widget_mode", "desktop"))
+            align_background()
 
     def bind_drag(w):
         w.bind("<ButtonPress-1>", on_drag_start)
@@ -385,8 +416,9 @@ def run_widget() -> int:
             layout_changed = True
         # Ordinary battery/status updates never flush Tk layout, repack rows,
         # resize the window, or touch its stacking/opacity attributes.
-        x, y = root.winfo_x(), root.winfo_y()
-        area = widget_work_area(x, y)
+        rect = window_rect(root)
+        x, y = rect[:2]
+        area = work_area(rect)
         dimensions = (area, ui.scale(root), state['cfg'].get('widget_size_mode'), state['cfg'].get('widget_width'),
                       state['cfg'].get('widget_height'))
         if layout_changed or dimensions != state.get('dimensions'):
@@ -398,7 +430,7 @@ def run_widget() -> int:
             cur_w = size[0] if size else min(sw, round((260 if compact else 310) * ui.scale(root)))
             # Set width first, allowing device names to wrap before measuring height.
             if root.winfo_width() != cur_w:
-                root.geometry(f'{cur_w}x{root.winfo_height()}')
+                root.geometry(f'{cur_w}x{root.winfo_height()}+{x}+{y}')
             if size and not scrollbar.winfo_manager():
                 scrollbar.pack(side='right', fill='y', before=canvas)
             elif not size and scrollbar.winfo_manager():
@@ -409,10 +441,12 @@ def run_widget() -> int:
             root.update_idletasks()
             req_h = size[1] if size else min(sh-60, max(58 if compact else 86, outer.winfo_reqheight() + 4))
             nx, ny = x, y
-            if previous_size != (cur_w, req_h) or previous_area != area:
+            if not state.get('dragging') and (previous_size != (cur_w, req_h) or previous_area != area):
                 nx, ny = fit_position(x, y, cur_w, req_h, area)
-            if (root.winfo_width(), root.winfo_height(), root.winfo_x(), root.winfo_y()) != (cur_w, req_h, nx, ny):
+            if window_rect(root) != (nx, ny, nx + cur_w, ny + req_h):
                 root.geometry(f"{cur_w}x{req_h}+{nx}+{ny}")
+                root.update_idletasks()
+                align_background()
 
     def open_main_panel():
         hwnd = tc.ui_hwnd()
@@ -436,6 +470,7 @@ def run_widget() -> int:
         root.attributes("-topmost", new_mode == "topmost")
         if state["hwnd"]:
             _apply_win32_style(state["hwnd"], new_mode)
+            align_background()
         update_pin_badge()
 
     def toggle_compact():
@@ -452,12 +487,13 @@ def run_widget() -> int:
         state["cfg"] = c
         update_pin_badge()
 
-    def set_alpha(val: int):
+    def set_alpha(key, val):
         c = tc.load_config()
-        c["widget_alpha"] = val
+        c[key] = val
         tc.save_config(c)
         state["cfg"] = c
-        root.attributes("-alpha", val / 100.0)
+        opacity(c)
+        align_background()
 
     def close_widget():
         c = tc.load_config()
@@ -471,6 +507,8 @@ def run_widget() -> int:
                    activeforeground="#ffffff", font=("Microsoft YaHei UI", 9))
 
     def on_context_menu(event):
+        for submenu in menu.winfo_children():
+            submenu.destroy()
         menu.delete(0, "end")
         c = tc.load_config()
         state["cfg"] = c
@@ -498,12 +536,14 @@ def run_widget() -> int:
             command=toggle_lock,
         )
         menu.add_separator()
-        for a_val in (100, 92, 80, 65):
-            cur_a = int(c.get("widget_alpha", 92))
-            menu.add_command(
-                label=("✓ " if cur_a == a_val else "   ") + f"不透明度 {a_val}%",
-                command=lambda v=a_val: set_alpha(v),
-            )
+        for label, key, minimum in (('背景透明度', 'widget_background_alpha', 0),
+                                    ('数据透明度', 'widget_data_alpha', 20)):
+            choices = tk.Menu(menu, tearoff=0)
+            current = int(c[key])
+            for val in sorted({minimum, 40, 60, 80, 100, current}):
+                choices.add_command(label=('✓ ' if val == current else '') + f'{val}%',
+                                    command=lambda k=key, v=val: set_alpha(k, v))
+            menu.add_cascade(label=label, menu=choices)
         menu.add_separator()
         menu.add_command(label="关闭桌面挂件", command=close_widget)
         try:
@@ -512,6 +552,7 @@ def run_widget() -> int:
             menu.grab_release()
 
     bind_drag(outer)
+    bind_drag(background)
     bind_drag(header)
     bind_drag(lbl_head)
     bind_drag(lbl_pin)
@@ -535,8 +576,13 @@ def run_widget() -> int:
     def init_win32():
         hwnd = _top_hwnd(root)
         state["hwnd"] = hwnd
+        background.geometry(root.geometry())
+        background.deiconify()
+        background.update_idletasks()
+        _apply_win32_style(_top_hwnd(background), state["cfg"].get("widget_mode", "desktop"), title='挂件背景')
         USER32.SetWindowTextW(int(root.winfo_id()), tc.WIDGET_TITLE)
         _apply_win32_style(hwnd, state["cfg"].get("widget_mode", "desktop"))
+        align_background()
         render_readings(shared.readings_from(shared.load_snapshot()))
         refresh_now(force=False)
 
@@ -559,7 +605,7 @@ def run_widget() -> int:
         if snapshot['revision'] and snapshot['revision'] != state.get('shared_revision'):
             state['shared_revision'] = snapshot['revision']
             render_readings(shared.readings_from(snapshot))
-        elif 'dimensions' in state and widget_work_area(root.winfo_x(), root.winfo_y()) != state['dimensions'][0]:
+        elif 'dimensions' in state and not state.get('dragging') and work_area(window_rect(root)) != state['dimensions'][0]:
             render_readings(state.get("last_readings") or [])
 
         # 若后台托盘与主界面均已退出（例如用户点击了「退出程序」），自动销毁桌面浮窗
@@ -585,12 +631,15 @@ def run_widget() -> int:
             if c.get('theme', 'light') != old.get('theme', 'light'):
                 ui.apply_theme(root, c.get('theme', 'light'))
                 sync_theme_colors()
-            if c.get("widget_alpha", 92) != old.get("widget_alpha", 92):
-                root.attributes("-alpha", max(50, min(100, int(c.get("widget_alpha", 92)))) / 100.0)
+            if any(c.get(key) != old.get(key) for key in ('theme','widget_background_alpha','widget_data_alpha')):
+                root.configure(bg=BG)
+                opacity(c)
+                align_background()
             if c.get("widget_mode", "desktop") != old.get("widget_mode", "desktop"):
                 root.attributes("-topmost", c.get("widget_mode") == "topmost")
                 if state["hwnd"]:
                     _apply_win32_style(state["hwnd"], c.get("widget_mode", "desktop"))
+                    align_background()
             if any(c.get(key) != old.get(key) for key in ("widget_mode", "widget_locked")):
                 update_pin_badge()
             if (bool(c.get("widget_compact", False)) != bool(old.get("widget_compact", False))

@@ -47,6 +47,15 @@ def claims(d):
             or (d.vid == 0x3710 and d.pid in PULSAR_IDS))
 
 
+def named_a7_re_receiver(d):
+    name = ''.join((getattr(d, 'product', '') or '').casefold().split())
+    for suffix in ('receiver', 'dongle', 'mouse', 'wireless', '2.4g', '8k', '1k'):
+        name = name.removesuffix(suffix)
+    return (d.vid in (0x3837, 0x5253) and d.pid in (0x1020, 0x1021)
+            and name in ('mchosea7ultra(re)', 'a7ultra(re)', 'a7u(re)', 'mchosea7u(re)')
+            and (d.usage_page, d.usage) == (0xff01, 1) and d.feature_len >= 21)
+
+
 def route(d):
     identity = (d.vid, d.pid)
     if identity == SORA_4K_CABLE:
@@ -54,7 +63,11 @@ def route(d):
     if identity == SORA_4K_RECEIVER and 'mi_01&col05' not in d.path.lower():
         return None
     # AX5 V2 logs declare a different Feature channel; never send V2 11/12 queries.
-    if identity == (0x5253,0x1020):
+    if identity == (0x5253,0x1020) and not named_a7_re_receiver(d):
+        product = (getattr(d, 'product', '') or '').lower()
+        if ('ax5' not in product and d.feature_len == 65 and
+                (d.usage_page, d.usage) == (0xff01, 1)):
+            return 'mchose_checked'
         return None
     if identity == (0x36A7, 0xA887) and d.usage_page == 0xFF1C and d.output_len == 64 and d.input_len == 64:
         return 'beast4k'
@@ -121,6 +134,21 @@ def decode_mchose(raw, vid):
     if int.from_bytes(data[:2], 'little') != vid:
         return None  # Empty/sleep responses and request echoes are not 0%.
     return percent(data[9]), charge(data[10]), None
+
+
+def mchose_battery_reply(raw, iface):
+    result = decode_mchose(raw, iface.vid)
+    if result is not None or iface.pid not in (0x1020, 0x1021):
+        return result
+    # Some dongles and their paired mouse report different vendor IDs.
+    if paired_a7_re(raw, iface):
+        return decode_mchose(raw, 0x3837)
+    return None
+
+
+def paired_a7_re(raw, iface):
+    return (iface.pid in (0x1020, 0x1021) and
+            bytes(value ^ 255 for value in raw[2:6]) == bytes.fromhex('37 38 10 41'))
 
 
 def decode_g7(raw):
@@ -212,15 +240,22 @@ def query(dev, d, kind):
         # 64-byte body + report ID 0 on the usual Windows descriptor.
         packet = bytes.fromhex('00000002020083').ljust(d.feature_len, b'\0')
         return _feature(dev, packet, decode_page)
-    elif kind == 'mchose':
+    elif kind in ('mchose', 'mchose_checked'):
+        declared = None
+        if kind == 'mchose_checked':
+            declared = {int(cap.ReportID) for cap in dev.value_caps(hw.HidP_Feature)}
+        def parse(raw):
+            if declared is not None and not paired_a7_re(raw, d):
+                return None
+            return mchose_battery_reply(raw, d)
         for rid, length in ((0x11, 21), (0x12, 65)):
-            if length > d.feature_len:
+            if length > d.feature_len or (declared is not None and rid not in declared):
                 continue
             packet = bytes((rid, 0xF9)) + b'\xff'*(length-2)
             # Firmware returns echoes between real answers; resend the read only.
             for _ in range(3):
                 try:
-                    result = _feature(dev, packet, lambda r: decode_mchose(r, d.vid), repeats=1, pause=.08)
+                    result = _feature(dev, packet, parse, repeats=1, pause=.08)
                 except OSError:
                     break  # Some firmware exposes only the long report channel.
                 if result:
@@ -250,11 +285,13 @@ def read(d, result_type):
     kind = route(d)
     if not kind:
         return result_type(ok=False, source='型号专用电量通道', detail='当前硬件 ID 或接口尚未核实，未发送猜测查询')
-    source = {'page':'页面式电量协议', 'mchose':'迈从 Feature 电量协议',
+    source = {'page':'页面式电量协议', 'mchose':'迈从 Feature 电量协议', 'mchose_checked':'迈从 Feature 电量协议',
               'g7':'迈从 G7 电量协议', 'compx':'ATK / Compx 电量协议',
               'vaxee':'VAXEE 电量协议', 'endgame':'Endgame Gear 电量协议',
               'beast4k':'WLmouse Beast X 4K 电量协议'}[kind]
     extra = {}
+    if named_a7_re_receiver(d):
+        extra['model_name'] = '迈从 MCHOSE A7 Ultra (RE) 鼠标'
     if (d.vid, d.pid) in PAGE_MODELS:
         extra['model_name'] = PAGE_MODELS[d.vid, d.pid]
     if kind == 'beast4k':
@@ -275,10 +312,12 @@ def read(d, result_type):
                     pass  # A missing model reply must not discard valid battery data.
         if response:
             (level, status, mv), raw = response
-            if kind == 'mchose':
+            if kind in ('mchose', 'mchose_checked'):
                 payload = bytes(value ^ 255 for value in raw[2:])
                 model_id = int.from_bytes(payload[2:4], 'little')
                 extra['device_model_id'] = f'{model_id:04X}'
+                if paired_a7_re(raw, d):
+                    extra['model_name'] = '迈从 MCHOSE A7 Ultra (RE) 鼠标'
                 if d.vid == 0x5253 and model_id == 0x0031:
                     extra['model_name'] = 'MCHOSE M7 Ultra'
             elif kind == 'g7':

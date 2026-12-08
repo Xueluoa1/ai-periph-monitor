@@ -37,6 +37,7 @@ def main(output_dir=None):
         z.write(root / 'docs' / '适配说明-20261126.md', '适配说明-20261126.md')
         z.write(root / 'docs' / '适配说明-20261130.md', '适配说明-20261130.md')
         z.write(root / 'docs' / '适配说明-20261203.md', '适配说明-20261203.md')
+        z.write(root / 'docs' / '适配说明-20261207.md', '适配说明-20261207.md')
     print(target)
 
 

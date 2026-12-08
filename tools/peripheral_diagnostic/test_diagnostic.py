@@ -23,6 +23,22 @@ def iface(**kwargs):
 
 
 class DiagnosticTests(unittest.TestCase):
+    def test_s9_keeps_battery_with_or_without_settings_reply(self):
+        import eweadn_settings as s9
+        d = iface(vid=0x372e, pid=0x1026, usage_page=0xff00, usage=1,
+                  input_len=0, output_len=0, feature_len=64)
+        state = SimpleNamespace(stages=[(1600,1600)], active=0, protocol_data=SimpleNamespace(rate=2000))
+        with patch.object(probes.battery_catalog, '_active_read', return_value=((81,'discharging',s9.NAME),b'')), \
+                patch.object(s9,'read_device',side_effect=[state,TimeoutError()]):
+            for success in (True, False):
+                dev = Mock()
+                caps = probes.run_interface_probes(dev,d,Mock())['capabilities']
+                self.assertEqual(caps['battery']['level_percent'],81)
+                self.assertEqual('dpi' in caps,success)
+                if success:
+                    self.assertEqual(caps['polling_rate']['polling_rate_hz'],2000)
+                dev.set_feature_report.assert_not_called()
+
     def test_g5_wireless_collections_remain_passive_in_all_mode(self):
         d = iface(vid=0x35bb, pid=0xa008, path='hid#mi_03&col02', usage_page=0xff02,
                   usage=2, input_len=64, output_len=64, feature_len=0)

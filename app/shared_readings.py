@@ -91,6 +91,9 @@ def merge_snapshot(previous, incoming, now, error='', presence=None):
             continue
         seen.add(reading.key)
         cached = old.get(reading.key)
+        if reading.title == battery.peripheral.mk.GENERIC and any(
+                reason in reading.error for reason in ('未收录的键盘型号签名', '配对型号已变化')):
+            cached = None
         valid = type(reading.level) is int and 0 <= reading.level <= 100
         sleeping = '休眠' in reading.status or reading.stale
         if (valid or reading.level_label) and not sleeping:
@@ -99,7 +102,10 @@ def merge_snapshot(previous, incoming, now, error='', presence=None):
                                      cached.get('level_label') and not reading.key.startswith('XINPUT:')):
             cached.update(stale=True, error=reading.error or reading.status or '本次读取未成功')
             # Custom model names can change while a mouse is asleep.
-            cached['title'] = reading.title
+            if reading.title == battery.peripheral.mk.GENERIC:
+                cached['error'] = '键盘暂未回复，等待下次更新'
+            else:
+                cached['title'] = reading.title
         elif valid:
             old[reading.key] = asdict(replace(reading, stale=True))
         else:

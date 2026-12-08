@@ -13,6 +13,7 @@ import am_dpi
 import gravastar_k1 as k1
 import atk_r1_nk as r1nk
 import xiaomi_mouse2 as xm
+import eweadn_settings as s9
 from device_io import device_session
 
 
@@ -258,6 +259,15 @@ def discover():
         used = set()
         for d in ifaces:
             group = hw.physical_group_key(d.path)
+            if s9.wire.matches(d):
+                try:
+                    with hw.HidDevice(d.path, write=True) as dev:
+                        ident = s9.wire.identify(dev, d)
+                    if ident == s9.MODEL_ID:
+                        found.append(Mouse(d.path, s9.NAME, d.vid_pid, 's9pro', (ident,), interface=d))
+                except (OSError, ValueError):
+                    found.append(Mouse(d.path, s9.wire.NAME, d.vid_pid, reason='请唤醒鼠标后重新读取', interface=d))
+                continue
             if (d.vid,d.pid)==(0x391D,0x1A05):
                 if (d.usage_page,d.usage,d.input_len,d.output_len)==(0xFF02,2,17,17):
                     found.append(Mouse(d.path,'VGN 蜻蜓 3 Master+ · USB 连接',d.vid_pid,
@@ -331,6 +341,8 @@ def read(mouse):
 
 
 def _read(mouse):
+    if mouse.protocol == 's9pro':
+        return s9.read(mouse)
     if mouse.protocol=='xiaomi2':return xm.read(mouse)
     if mouse.protocol in ('extra','dpi'):
         import dpi_adapters
@@ -402,6 +414,8 @@ def _read(mouse):
 
 
 def apply(snapshot, stage, value, activate):
+    if snapshot.mouse.protocol == 's9pro':
+        return s9.apply(snapshot, stage, value, activate)
     if snapshot.mouse.protocol=='xiaomi2':return xm.apply(snapshot,stage,value,activate)
     if snapshot.mouse.protocol in ('extra','dpi'):
         import dpi_adapters

@@ -21,23 +21,25 @@ def matches(d):
             == (0xff00, 1, 0, 0, 64))
 
 
-def _query(dev, command, sequence, offset=None):
+def _query(dev, command, sequence, offset=None, *, payload=b''):
     frame = bytearray(64)
     frame[0], frame[2], frame[4], frame[5] = 3, 0x50, sequence, command
     if offset is not None:
         frame[6] = offset
+    frame[3] = len(payload)
+    frame[7:7 + len(payload)] = payload
     frame[1] = sum(frame[2:]) & 255
     dev.set_feature_report(bytes(frame))
     for _ in range(20):
         time.sleep(0.035)
         raw = dev.get_feature_report(3, 64)
         if (len(raw) == 64 and raw[:3] == b'\x03\x50\x00' and raw[4] == sequence
-                and (offset is None or raw[5] == offset & 0x3f)):
+                and (payload or offset is None or raw[5] in (offset, offset & 0x3f))):
             return raw
-    raise TimeoutError('前行者鼠标未返回匹配的只读查询回复')
+    raise TimeoutError('前行者鼠标未返回匹配的协议回复')
 
 
-def read(dev, d):
+def identify(dev, d):
     if not matches(d) or {int(c.ReportID) for c in dev.value_caps(HidP_Feature)} != {3}:
         raise ValueError('前行者鼠标接收器的配置接口或报告 ID 不符')
     if _query(dev, 0x47, 1)[6] != 1:
@@ -48,6 +50,11 @@ def read(dev, d):
     model_id = int.from_bytes(identity[8:14], 'big')
     if model_id not in MODELS:
         raise ValueError(f'前行者接收器返回未知型号 0x{model_id:012x}')
+    return model_id
+
+
+def read(dev, d):
+    model_id = identify(dev, d)
     raw = _query(dev, 0x4f, 2, 0x81)
     level = raw[6] & 0x7f
     if level > 100:

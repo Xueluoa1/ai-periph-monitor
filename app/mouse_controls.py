@@ -34,6 +34,8 @@ class Controls:
 
 def supported(mouse):
     iface = mouse.interface
+    if mouse.protocol == 's9pro':
+        return iface is not None and ms.s9.wire.matches(iface)
     if mouse.protocol=='xiaomi2':return iface is not None and ms.xm.matches(iface)
     if mouse.protocol == 'am35':
         return iface is not None and am_battery.matches_interface(iface) and (iface.vid,iface.pid) == mouse.identity
@@ -88,6 +90,9 @@ def read(mouse):
 def _read(mouse):
     if not supported(mouse):
         raise ValueError('此型号或接收器的回报率与灯光尚未适配')
+    if mouse.protocol == 's9pro':
+        dpi = ms.s9.read(mouse)
+        return Controls(dpi, dpi.protocol_data.rate, None, b'')
     if mouse.protocol=='xiaomi2':
         dpi=ms.xm.read(mouse)
         return Controls(dpi,dpi.protocol_data.rate,None,b'')
@@ -126,6 +131,11 @@ def _fingerprint(state):
 
 
 def apply(snapshot, *, rate=None, light=None, am_light=None, am_dongle=None):
+    if snapshot.dpi.mouse.protocol == 's9pro':
+        if rate is None or any(v is not None for v in (light, am_light, am_dongle)):
+            raise ValueError('S9 Pro 此处只支持回报率')
+        dpi = ms.s9.apply(snapshot.dpi, rate=rate)
+        return Controls(dpi, dpi.protocol_data.rate, None, b'')
     if snapshot.dpi.mouse.protocol=='xiaomi2':
         if light is not None or am_light is not None or am_dongle is not None:raise ValueError('小米仅提供 DPI 档位指示色设置')
         dpi=ms.xm.apply(snapshot.dpi,rate=rate)

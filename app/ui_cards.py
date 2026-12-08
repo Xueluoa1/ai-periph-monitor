@@ -68,7 +68,7 @@ class DeviceCard:
         self.lab_sub.configure(text=r.subtitle if device_type in r.subtitle else f'{device_type} · {r.subtitle}' if r.subtitle else device_type)
         self.btn_edit.configure(state='normal' if r.key else 'disabled')
         self.level=r.level
-        sleep='休眠' in (r.status or '')
+        sleep=r.stale or '休眠' in (r.status or '')
         status=r.status if r.status not in ('未知','状态未知') else ''
         if r.ok:
             self.lab_level.configure(text=f'{r.level}%',foreground=reading_color(r.level,r.key))

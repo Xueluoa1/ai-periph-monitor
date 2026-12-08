@@ -1,6 +1,6 @@
 # 品牌型号适配情况
 
-主程序 v1.0.5。诊断工具 v1.5.1，构建 `20261203-g5-sora`。[漫步者 G5、Sora 系列、VK M3、LEOBOG 与 12 月 1 日现场日志](适配说明-20261203.md)
+主程序 v1.0.6，诊断工具 v1.5.1，构建 `20261207-s9-widget`。[S9 Pro、ROG 游侠 RX TKL 和迈从 A7 Ultra (RE)](适配说明-20261207.md) · [G5、Sora、VK M3 和 LEOBOG](适配说明-20261203.md)
 
 [操作手册](USER_GUIDE.md) · [完整型号与 USB ID 细表](DEVICE_MATRIX.md) · [验证结果](VALIDATION.md)
 

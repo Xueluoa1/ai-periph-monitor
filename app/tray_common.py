@@ -75,7 +75,8 @@ DEFAULT_CONFIG = {
     "widget_mode": "desktop",  # "desktop"=固定在桌面底层(Win+D不最小化), "topmost"=始终置顶
     "widget_locked": False,    # 锁定桌面挂件位置（防误触）
     "widget_compact": False,   # 桌面挂件紧凑胶囊模式（True=窄幅单行，False=完整卡片）
-    "widget_alpha": 92,        # 桌面挂件透明度百分比 (60~100)
+    "widget_background_alpha": 92,
+    "widget_data_alpha": 92,
     "widget_size_mode": "auto", # auto 随内容；fixed 使用像素宽高
     "widget_width": 340,
     "widget_height": 240,
@@ -120,6 +121,9 @@ def load_config() -> dict:
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         if isinstance(data, dict):
+            if 'widget_alpha' in data:
+                for key in ('widget_background_alpha', 'widget_data_alpha'):
+                    data.setdefault(key, data['widget_alpha'])
             for k in DEFAULT_CONFIG:
                 if k in data:
                     cfg[k] = data[k]

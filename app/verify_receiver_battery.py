@@ -23,6 +23,7 @@ def iface(vid, pid, protocol=None):
         'betop_kp20': (0xFF00, 3, 64, 64, 0),
         'rog_harpe2': (0xFF01, 1, 64, 64, 0),
         'rog_pelta': (0xFF00, 1, 64, 64, 0),
+        'rog_scope_rx_tkl': (0xFF00, 1, 65, 65, 0),
         'barracuda_x_voltage': (0xFF00, 1, 64, 64, 0),
         'vgn3_master': (0xFF02, 2, 17, 17, 0),
         'betop_kp_plain': (0x00FF, 3, 64, 64, 0),
@@ -38,6 +39,7 @@ def iface(vid, pid, protocol=None):
                            input_len=inp, output_len=out, feature_len=feature,
                            path=('hid#vid&00022dc8_pid&6009#bluetooth' if protocol.startswith('eightbitdo')
                                  else 'hid#vid&0002057e_pid&2009#bt' if protocol == 'switch_pro_bt'
+                                 else 'test&mi_01#vendor' if protocol == 'rog_scope_rx_tkl'
                                  else 'test&mi_04#vendor'),
                            product='Pro Controller' if protocol == 'switch_pro_bt' else 'BTP-KP20EB', manufacturer='',
                            reserved=False, vid_pid=f'{vid:04X}:{pid:04X}')

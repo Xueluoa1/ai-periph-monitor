@@ -47,7 +47,7 @@ import peripheral_protocols as battery_catalog
 import wireless_battery
 
 VERSION = "1.5.1"
-BUILD_ID = '20261203-g5-sora'
+BUILD_ID = '20261207-s9-widget'
 WORKER_TIMEOUT_S = 18.0
 INVENTORY_TIMEOUT_S = 20.0
 TOTAL_TIMEOUT_S = 180.0

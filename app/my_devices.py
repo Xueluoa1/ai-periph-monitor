@@ -579,12 +579,31 @@ def build_ui():
         save_ui_config()
         notify("挂件显示位置已更新")
     choice("显示位置", v_mode, list(mode_labels.values()), on_mode, 16)
-    v_alpha = tk.StringVar(value=f'{int(cfg.get("widget_alpha", 92))}%')
-    def on_alpha(_event=None):
-        cfg["widget_alpha"] = int(v_alpha.get().rstrip("%"))
-        save_ui_config()
-        notify("挂件透明度已更新")
-    choice("不透明度", v_alpha, [f"{v}%" for v in (100, 92, 80, 65)], on_alpha)
+    def opacity_slider(label, key, minimum, hint):
+        row = setting(label, hint)
+        value = tk.IntVar(root, value=int(cfg[key]))
+        display = tk.Label(row, width=5, bg=ui.PANEL, fg=ui.FG, anchor='e')
+        display.pack(side='right')
+        pending = None
+        def save():
+            nonlocal pending
+            pending = None
+            if cfg[key] != value.get():
+                cfg[key] = value.get()
+                save_ui_config()
+        def changed(_=None):
+            nonlocal pending
+            display.configure(text=f'{value.get()}%')
+            if pending is not None:
+                root.after_cancel(pending)
+            pending = root.after(120, save)
+        slider = tk.Scale(row, from_=minimum, to=100, resolution=1, orient='horizontal',
+                          variable=value, showvalue=False, length=155, command=changed,
+                          bg=ui.PANEL, highlightthickness=0)
+        slider.pack(side='right')
+        display.configure(text=f'{value.get()}%')
+    opacity_slider('背景透明度', 'widget_background_alpha', 0, '0% 全透明，100% 不透明')
+    opacity_slider('数据透明度', 'widget_data_alpha', 20, '控制文字、图标和电量条的可见度')
     group("常规")
     setting_switch("自动刷新", v_auto, on_auto, "按设定间隔更新主界面电量")
     choice("刷新间隔", v_interval, [label for _, label in tc.INTERVAL_CHOICES], on_interval)

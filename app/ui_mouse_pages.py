@@ -222,7 +222,9 @@ class MouseSettingsPage(ttk.Frame):
         if can_activate:self.apply_button.pack(anchor='e')
         ttk.Separator(self.form).pack(fill='x',pady=16)
         self.extra=tk.Frame(self.form,bg=ui.PANEL);self.extra.pack(fill='x')
-        if state.mouse.protocol=='extra':
+        if state.mouse.protocol == 's9pro':
+            self.render_controls(mc.Controls(state, state.protocol_data.rate, None, b''))
+        elif state.mouse.protocol=='extra':
             ttk.Button(self.extra,text='读取回报率与灯光',command=self.load_extra_controls).pack(anchor='w')
         elif ec.supported(state.mouse):
             ttk.Button(self.extra,text='读取回报率与灯光',command=self.load_extended_controls).pack(anchor='w')
@@ -259,7 +261,7 @@ class MouseSettingsPage(ttk.Frame):
         tk.Label(self.extra,text='回报率',font=('Microsoft YaHei UI',12,'bold'),bg=ui.PANEL,fg=ui.FG).pack(anchor='w')
         row=tk.Frame(self.extra,bg=ui.PANEL);row.pack(fill='x',pady=(10,0))
         self.rate_value=tk.StringVar(value=str(controls.rate))
-        rates=(controls.dpi.protocol_data.rates if controls.dpi.mouse.protocol=='xiaomi2'
+        rates=(controls.dpi.protocol_data.rates if controls.dpi.mouse.protocol in ('xiaomi2','s9pro')
                else mc.ac.RATES if controls.am_state else mc.RATES)
         ttk.Combobox(row,textvariable=self.rate_value,values=[str(v) for v in rates],state='readonly',width=9).pack(side='left')
         tk.Label(row,text='Hz',bg=ui.PANEL,fg=ui.MUTED).pack(side='left',padx=8)
