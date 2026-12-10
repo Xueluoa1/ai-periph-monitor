@@ -82,6 +82,16 @@ def readings_from(snapshot):
     return result
 
 
+def _paired_id(record):
+    if record.get('paired_vid_pid'):
+        return record['paired_vid_pid']
+    # Snapshots from earlier versions stored this only in the subtitle.
+    subtitle = record.get('subtitle', '')
+    if subtitle.startswith('配对型号 '):
+        return subtitle.split(' ', 2)[1]
+    return ''
+
+
 def merge_snapshot(previous, incoming, now, error='', presence=None):
     # Keep raw status in storage so repeated failures do not accumulate labels.
     old = {r['key']:dict(r) for r in previous['readings']}
@@ -91,6 +101,8 @@ def merge_snapshot(previous, incoming, now, error='', presence=None):
             continue
         seen.add(reading.key)
         cached = old.get(reading.key)
+        if cached and reading.paired_vid_pid and reading.paired_vid_pid != _paired_id(cached):
+            cached = None
         if reading.title == battery.peripheral.mk.GENERIC and any(
                 reason in reading.error for reason in ('未收录的键盘型号签名', '配对型号已变化')):
             cached = None
@@ -114,6 +126,10 @@ def merge_snapshot(previous, incoming, now, error='', presence=None):
     for key in old.keys() - seen:
         # A receiver collection still exists even when its paired slot is empty.
         if key in presence.get('excluded_keys', ()):
+            del old[key]
+            continue
+        if (key in presence.get('unverified_omni_keys', ()) and old[key].get('level') is None
+                and not _paired_id(old[key])):
             del old[key]
             continue
         # Absence after a successful enumeration is a disconnect, not a failed

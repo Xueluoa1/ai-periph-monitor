@@ -29,7 +29,6 @@ class DeviceCard:
         number=tk.Frame(body,bg=ui.PANEL);number.pack(fill='x',pady=(10,6))
         self.lab_level=ttk.Label(number,text='--',style='CardBig.TLabel');self.lab_level.pack(side='left')
         self.lab_status=ttk.Label(number,style='CardSub.TLabel',wraplength=150);self.lab_status.pack(side='right')
-        self.lab_cached=ttk.Label(number,style='CardSub.TLabel');self.lab_cached.pack(side='right',anchor='s',pady=8)
         self.bar=tk.Canvas(body,height=round(5*ui.scale(parent)),bg=ui.LINE,highlightthickness=0)
         self.bar.pack(fill='x',pady=(0,8));self.level=None
         self.bar.bind('<Configure>',lambda e:self._bar())
@@ -74,19 +73,16 @@ class DeviceCard:
             self.lab_level.configure(text=f'{r.level}%',foreground=reading_color(r.level,r.key))
             self.lab_status.configure(text=status or ('电量偏低' if r.level<=10 else '已连接'),
                                       foreground=ui.YELLOW if sleep else reading_color(r.level,r.key))
-            self.lab_cached.configure(text='上次电量' if sleep else '充电中' if '充电' in status else '')
             self.lab_detail.configure(text=r.detail)
             self.lab_extra.configure(text=r.extra)
         elif r.level_label:
             self.lab_level.configure(text=r.level_label,foreground=ui.FG)
             self.lab_status.configure(text='电量档位',foreground=ui.MUTED)
-            self.lab_cached.configure(text='')
             self.lab_detail.configure(text=r.detail)
             self.lab_extra.configure(text=r.extra)
         else:
             self.lab_level.configure(text='--',foreground=ui.MUTED)
             self.lab_status.configure(text='暂无读数' if r.key else '',foreground=ui.MUTED)
-            self.lab_cached.configure(text='')
             self.lab_detail.configure(text=r.error or '正在读取设备信息…')
             self.lab_extra.configure(text=r.extra)
         self.time_label.configure(text='系统缓存 · 上报时间未知' if '系统缓存' in status else '缓存读数' if sleep else f'{time.strftime("%H:%M:%S")} 更新' if r.ok or r.level_label else '等待更新')

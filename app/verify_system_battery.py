@@ -67,6 +67,32 @@ class SystemBatteryTests(unittest.TestCase):
             evidence.collect(emit)
         self.assertEqual([c.args[0] for c in emit.call_args_list],['bluetooth_battery_error','xinput_battery_evidence'])
 
+    def test_gt98_card_displays_one_status_across_refreshes(self):
+        import tkinter as tk
+        from dataclasses import replace
+        from my_devices import display_readings
+        from ui_cards import DeviceCard
+        import ui_theme
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        ui_theme.configure(root)
+        item = battery.DiscoveredReading('3554:FA09:FF02', '惠普 HP GT98 键盘', '2.4G', level=58)
+        card = DeviceCard(root, item.title)
+        for level, status, stale in ((58, '充电中', False), (58, '充电中', False),
+                                     (58, '放电中', False), (58, '上次电量 · 09:24:55', True),
+                                     (100, '已充满', False), (None, '', False)):
+            with self.subTest(level=level, status=status):
+                reading = replace(item, level=level, status=status, stale=stale)
+                card.update(display_readings([reading])[0])
+                labels = card.lab_level.master.pack_slaves()
+                texts = [label.cget('text') for label in labels if label.cget('text')]
+                self.assertCountEqual(texts, [f'{level}%' if level is not None else '--',
+                                              status or '暂无读数'])
+                if stale:
+                    self.assertEqual(card.time_label.cget('text'), '缓存读数')
+
     def test_card_shows_category_without_percentage_or_battery_bar(self):
         import tkinter as tk
         import ui_theme
