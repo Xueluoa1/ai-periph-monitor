@@ -88,10 +88,28 @@ class SystemBatteryTests(unittest.TestCase):
                 card.update(display_readings([reading])[0])
                 labels = card.lab_level.master.pack_slaves()
                 texts = [label.cget('text') for label in labels if label.cget('text')]
-                self.assertCountEqual(texts, [f'{level}%' if level is not None else '--',
-                                              status or '暂无读数'])
                 if stale:
-                    self.assertEqual(card.time_label.cget('text'), '缓存读数')
+                    self.assertEqual(texts, ['58%'])
+                    self.assertEqual(card.time_label.cget('text'), '')
+                else:
+                    self.assertCountEqual(texts, [f'{level}%' if level is not None else '--',
+                                                  status or '暂无读数'])
+
+    def test_harpe_card_switches_connection_without_changing_key(self):
+        import tkinter as tk
+        import ui_theme
+        from my_devices import display_readings
+        from ui_cards import DeviceCard
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.withdraw()
+        ui_theme.configure(root)
+        card = DeviceCard(root, '龙鳞')
+        for link, label in (('2.4G', '2.4G'), ('HID', 'USB'), ('2.4G', '2.4G')):
+            item = battery.DiscoveredReading('0B05:1ACE:FF01', '龙鳞', '', connection=link, level=55)
+            card.update(display_readings([item])[0])
+            card.connection.refresh_theme()
+            self.assertEqual(card.connection.label.cget('text'), label)
 
     def test_card_shows_category_without_percentage_or_battery_bar(self):
         import tkinter as tk

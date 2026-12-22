@@ -518,7 +518,7 @@ def run_widget() -> int:
                     parts.append('电量档位 · 无百分比')
                 else:
                     parts.append(reading.error[:18] if reading.error else "未连接")
-                sub = " · ".join(parts) or "在线"
+                sub = '' if reading.stale else (' · '.join(parts) or '在线')
                 value = max(0, min(100, reading.level or 0))
             signature = (title, percent, sub, color, value, kind)
             previous = row["signature"]

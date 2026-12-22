@@ -255,7 +255,7 @@ class ReceiverTests(unittest.TestCase):
         failed=shared.merge_snapshot(snap,[replace(r,level_label='',error='asleep')],11)
         row=shared.readings_from(failed)[0]
         self.assertTrue(row.stale)
-        self.assertIn('上次电量',row.status)
+        self.assertEqual((row.level_label, row.status), ('2/4 档', ''))
         self.assertIsNone(row.level)
         self.assertEqual(shared.merge_snapshot(snap,[],12)['readings'],[])
 

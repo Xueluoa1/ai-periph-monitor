@@ -229,6 +229,15 @@ class WidgetTests(unittest.TestCase):
                 self.assertIn('测试键盘', runs)
                 self.assertEqual('放电中' in runs, not compact)
             self.assertIn('48%', choose(0))  # dismiss without a selection
+            failed = replace(reading, level=None, error='timeout')
+            snapshot.update(shared.merge_snapshot(snapshot, [failed], 160))
+            timers['pump']()
+            root.update()
+            texts = [entry[0].text for entry in paint.call_args.args[2]]
+            self.assertIn('48%', texts)
+            self.assertNotIn('放电中', texts)
+            self.assertNotIn('在线', texts)
+            self.assertNotIn('上次电量', ''.join(texts))
             errors.assert_not_called()
 
     def test_legacy_alpha_migration_preserves_explicit_zero(self):

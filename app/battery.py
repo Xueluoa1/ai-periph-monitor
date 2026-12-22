@@ -883,6 +883,9 @@ ASUS_LEGACY_4STEP_PIDS = {0x18E5, 0x1960, 0x1949}
 _LAST_VALID_BATTERY: dict[str, tuple[int, Optional[int], str, dict]] = {}
 OMNI_ID = (ASUS_VID, 0x1ACE)
 OMNI_REPORT_IDS = {0xFF00: 2, 0xFF01: 3}
+OMNI_MOUSE_KEY = '0B05:1ACE:FF01'
+HARPE_PAIRED_ID = '0B05:1A94'
+HARPE_USB_KEY = '0B05:1A92:FF01'
 _OMNI_NOT_PROBED = object()
 # 缓存 ASUS 设备固件版本：path -> (dev_fw, dongle_fw)
 _ASUS_FW_CACHE: dict[str, tuple[str, str]] = {}
@@ -984,29 +987,37 @@ def strategy_asus_rog(iface: HidInterface) -> Optional[BatteryResult]:
         return None
 
     # 根据 Usage Page 优先尝试对应的 Report ID，减少无效写入
-    if (iface.vid, iface.pid) == OMNI_ID:
-        cand_rids = (OMNI_REPORT_IDS[iface.usage_page],)
-    elif iface.usage_page == 0xFF00:
-        cand_rids = (0x02, 0x00, 0x01, 0x03)
+    omni = (iface.vid, iface.pid) == OMNI_ID
+    wired_harpe = (iface.vid, iface.pid, iface.usage_page) == (ASUS_VID, 0x1A92, 0xFF01)
+    if omni:
+        # A live Omni slot can briefly reply FF AA. Retry only that slot,
+        # never the other device sharing the receiver.
+        slot = OMNI_REPORT_IDS[iface.usage_page]
+        queries = ((slot, 0), (slot, 0.08), (slot, 0.20))
     else:
-        cand_rids = (0x03, 0x00, 0x01, 0x02)
+        cand_rids = (2, 0, 1, 3) if iface.usage_page == 0xFF00 else (3, 0, 1, 2)
+        queries = ((rid, 0) for rid in cand_rids)
 
     try:
         with HidDevice(iface.path, write=True) as dev:
             out_len = dev.caps.OutputReportByteLength or iface.output_len or 64
-            for rid in cand_rids:
+            for rid, delay in queries:
+                if delay:
+                    time.sleep(delay)
                 body = bytes(([rid, 0x12, 0x07] + [0] * out_len)[:out_len])
                 try:
                     dev.drain()
-                    dev.write_output(body)
+                    dev.write_output(body, use_hidd=not delay)
                 except HidError:
                     continue
 
                 deadline = time.monotonic() + 0.25
                 while time.monotonic() < deadline:
-                    r = dev.read_input(timeout_ms=100)
-                    if not r or len(r) < 6:
+                    r = dev.read_input(timeout_ms=150 if omni else 100)
+                    if not r or (omni and r[:3] == bytes((rid, 0xFF, 0xAA))):
                         break
+                    if len(r) < 6:
+                        continue
                     # 有些固件返回带 RID，有些首字节就是 0x12
                     off = 1 if (r[0] == rid and r[1] == 0x12 and r[2] == 0x07) else (
                         0 if (r[0] == 0x12 and r[1] == 0x07) else -1
@@ -1014,6 +1025,9 @@ def strategy_asus_rog(iface: HidInterface) -> Optional[BatteryResult]:
                     if off < 0:
                         continue
 
+                    if omni and (len(r) < off + 10 or r[off + 5] != 2):
+                        # A zero-filled slot report cannot establish a 0% reading.
+                        continue
                     raw_level = r[off + 4]
                     mv = None
                     if len(r) >= off + 9:
@@ -1025,13 +1039,10 @@ def strategy_asus_rog(iface: HidInterface) -> Optional[BatteryResult]:
                     ch_key_str = f"{iface.vid:04X}:{iface.pid:04X}:{iface.usage_page:04X}"
                     # 全 0 代表该槽位没有配对外设，或外设正处于 2.4G 深度休眠
                     if raw_level == 0 and mv is None and charging_byte == 0 and all(b == 0 for b in r[off + 4: off + 10]):
+                        if wired_harpe:
+                            # The shared snapshot owns the last value across cable changes.
+                            continue
                         extra_sleep: dict = {"empty_or_sleeping": True}
-                        if iface.pid == 0x1ACE:
-                            # The shared snapshot retains the timestamp and verifies
-                            # the paired PID before reusing a previous percentage.
-                            return BatteryResult(ok=False, source="ASUS ROG 无线协议",
-                                                 detail="该槽位暂无实时电量", raw=r, extra=extra_sleep)
-
                         cached = _LAST_VALID_BATTERY.get(iface.path)
                         if cached is None:
                             try:
@@ -1068,8 +1079,6 @@ def strategy_asus_rog(iface: HidInterface) -> Optional[BatteryResult]:
                             extra=extra_sleep,
                         )
 
-                    if iface.pid == 0x1ACE and (len(r) < off + 10 or r[off + 5] != 2):
-                        continue
                     if raw_level > 100:
                         continue
                     if iface.pid in ASUS_LEGACY_4STEP_PIDS:
@@ -1094,7 +1103,7 @@ def strategy_asus_rog(iface: HidInterface) -> Optional[BatteryResult]:
                     if dongle_fw:
                         extra_info["dongle_fw"] = dongle_fw
 
-                    if iface.pid != 0x1ACE:
+                    if not omni and not wired_harpe:
                         now_hm = time.strftime("%H:%M")
                         _LAST_VALID_BATTERY[iface.path] = (level, mv, now_hm, extra_info)
                         try:
@@ -1115,7 +1124,7 @@ def strategy_asus_rog(iface: HidInterface) -> Optional[BatteryResult]:
                     return BatteryResult(
                         ok=True, level=level, raw_level=raw_level,
                         status=status, voltage_mv=mv,
-                        source=f"ASUS ROG 无线协议（RID=0x{rid:02X}）",
+                        source=f"ASUS ROG {'USB' if wired_harpe else '无线'}协议（RID=0x{rid:02X}）",
                         detail=f"指令 12 07 -> 电量={level}%"
                                + (f" 电压={mv}mV" if mv else "")
                                + (f" 型号={model_name}" if model_name else ""),
@@ -1399,8 +1408,8 @@ def read_battery(iface: HidInterface, listen_seconds: float = 3.0,
         result = BatteryResult(ok=False, source='设备通信', detail=str(exc))
     if is_omni and isinstance(omni_slots, dict) and iface.usage_page in omni_slots:
         pid = omni_slots[iface.usage_page]
-        if result is None or result.extra.get('empty_or_sleeping'):
-            result = BatteryResult(False, source='ASUS ROG 无线协议', detail='设备已配对，暂未取得电量，请唤醒后刷新')
+        if result is None:
+            result = BatteryResult(False, source='ASUS ROG 无线协议', detail='设备已配对，本次未收到有效电量回复')
         kind = '无线键盘' if iface.usage_page == 0xFF00 else '无线鼠标'
         result.extra['paired_vid_pid'] = f'0B05:{pid:04X}'
         result.extra['model_name'] = ASUS_ROG_MODELS.get(pid, f'ASUS ROG {kind} (0B05:{pid:04X})')
@@ -1872,6 +1881,11 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
             is_headset = (iface.vid == drp.VID or "headset" in title.lower() or "耳机" in title)
             link = res.extra.get('connection') if res else None
             transport = {'2.4G': '2.4G', '蓝牙': 'BT', 'USB': 'HID'}.get(link, '')
+            if key == HARPE_USB_KEY:
+                transport = 'HID'
+                sub = f'硬件 ID {iface.vid_pid} · USB 有线'
+            elif key == OMNI_MOUSE_KEY:
+                transport = '2.4G'
             r_obj = DiscoveredReading(
                 key=key, title=title, subtitle=sub, is_headset=is_headset, connection=transport,
                 paired_vid_pid=paired_vp or ''

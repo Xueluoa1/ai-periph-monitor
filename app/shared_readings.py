@@ -47,6 +47,9 @@ def load_snapshot():
             raise ValueError('Invalid snapshot metadata')
         # Validate records before replacing the in-process fallback.
         readings_from(data)
+        # Older builds stored the two endpoints as separate cards. Resolve them
+        # before the first paint, even if the next collection isn't due yet.
+        data['readings'] = _merge_harpe_links(data['readings'])
         memory = _memory.get(str(path))
         if memory and memory['scanned_at'] > data['scanned_at']:
             return memory
@@ -75,9 +78,9 @@ def readings_from(snapshot):
         if r.updated_at is not None and not isinstance(r.updated_at, (int, float)):
             raise ValueError('Invalid timestamp')
         if r.stale and (r.level is not None or r.level_label):
-            stamp = time.strftime('%m-%d %H:%M:%S', time.localtime(r.updated_at)) if r.updated_at else '时间未知'
-            r = replace(r, status=f'上次电量 · {stamp}',
-                        detail=f'{r.detail} · {r.error or "等待设备更新"}'.strip(' ·'))
+            # Only carry the value into the display. The raw snapshot keeps
+            # the original measurement, timestamp and latest failure reason.
+            r = replace(r, status='', voltage_mv=None, detail='', extra='')
         result.append(r)
     return result
 
@@ -90,6 +93,38 @@ def _paired_id(record):
     if subtitle.startswith('配对型号 '):
         return subtitle.split(' ', 2)[1]
     return ''
+
+
+def _merge_harpe_links(rows):
+    """Use the Omni selection key across USB charging and wireless operation."""
+    radio = next((r for r in rows if r['key'] == battery.OMNI_MOUSE_KEY), None)
+    if radio is None or _paired_id(radio) != battery.HARPE_PAIRED_ID:
+        return rows
+    usb = next((r for r in rows if r['key'] == battery.HARPE_USB_KEY), None)
+    if usb is None:
+        return rows
+
+    def live(row):
+        return row.get('level') is not None and not row.get('stale')
+
+    # Two independent replies can be two physical mice of the same model.
+    if live(radio) and live(usb):
+        return rows
+    if live(radio):
+        return [r for r in rows if r is not usb]
+
+    # Prefer the live cable reading. If neither endpoint replied, keep only
+    # the newest actual measurement, including a genuine zero percent.
+    best = usb
+    if not live(usb) and radio.get('level') is not None and (
+            usb.get('level') is None or (radio.get('updated_at') or 0) > (usb.get('updated_at') or 0)):
+        best = radio
+    merged = dict(best, key=radio['key'], title=radio['title'],
+                  paired_vid_pid=battery.HARPE_PAIRED_ID, connection='HID',
+                  subtitle='硬件 ID 0B05:1A92 · USB 有线')
+    if live(usb):
+        merged['detail'] = usb.get('detail', '').replace('ASUS ROG 无线协议', 'ASUS ROG USB协议')
+    return [merged if r is radio else r for r in rows if r is not usb]
 
 
 def merge_snapshot(previous, incoming, now, error='', presence=None):
@@ -151,7 +186,13 @@ def merge_snapshot(previous, incoming, now, error='', presence=None):
                                   '设备仍存在或连接状态暂时未知，等待电量更新')
         else:
             del old[key]
-    return dict(revision=uuid.uuid4().hex, scanned_at=now, readings=list(old.values()))
+    # The cable can be unplugged one scan before the radio wakes. Keep the
+    # percentage and measurement time, but don't keep the wired transport.
+    radio = old.get(battery.OMNI_MOUSE_KEY)
+    if (radio and radio.get('connection') == 'HID' and _paired_id(radio) == battery.HARPE_PAIRED_ID
+            and battery.HARPE_USB_KEY not in old and not error):
+        radio.update(connection='2.4G', subtitle='配对型号 0B05:1A94 · 接收器 0B05:1ACE')
+    return dict(revision=uuid.uuid4().hex, scanned_at=now, readings=_merge_harpe_links(list(old.values())))
 
 
 def save_snapshot(data):

@@ -55,7 +55,7 @@ class DeviceCard:
 
     def update(self,r):
         self.current_key,self.current_title=r.key,r.title
-        self.connection.show(r.key)
+        self.connection.show(r.key, getattr(r, 'connection', ''))
         if r.key:
             self.connection.pack(side='right',anchor='n',padx=(10,0),before=self.lab_title.master)
         else:
@@ -67,17 +67,18 @@ class DeviceCard:
         self.lab_sub.configure(text=r.subtitle if device_type in r.subtitle else f'{device_type} · {r.subtitle}' if r.subtitle else device_type)
         self.btn_edit.configure(state='normal' if r.key else 'disabled')
         self.level=r.level
-        sleep=r.stale or '休眠' in (r.status or '')
         status=r.status if r.status not in ('未知','状态未知') else ''
+        retained = r.stale and (r.ok or bool(r.level_label))
         if r.ok:
             self.lab_level.configure(text=f'{r.level}%',foreground=reading_color(r.level,r.key))
-            self.lab_status.configure(text=status or ('电量偏低' if r.level<=10 else '已连接'),
-                                      foreground=ui.YELLOW if sleep else reading_color(r.level,r.key))
+            caption = status or ('电量偏低' if r.level <= 10 else '已连接')
+            self.lab_status.configure(text='' if retained else caption,
+                                      foreground=ui.YELLOW if '休眠' in status else reading_color(r.level,r.key))
             self.lab_detail.configure(text=r.detail)
             self.lab_extra.configure(text=r.extra)
         elif r.level_label:
             self.lab_level.configure(text=r.level_label,foreground=ui.FG)
-            self.lab_status.configure(text='电量档位',foreground=ui.MUTED)
+            self.lab_status.configure(text='' if retained else '电量档位',foreground=ui.MUTED)
             self.lab_detail.configure(text=r.detail)
             self.lab_extra.configure(text=r.extra)
         else:
@@ -85,7 +86,15 @@ class DeviceCard:
             self.lab_status.configure(text='暂无读数' if r.key else '',foreground=ui.MUTED)
             self.lab_detail.configure(text=r.error or '正在读取设备信息…')
             self.lab_extra.configure(text=r.extra)
-        self.time_label.configure(text='系统缓存 · 上报时间未知' if '系统缓存' in status else '缓存读数' if sleep else f'{time.strftime("%H:%M:%S")} 更新' if r.ok or r.level_label else '等待更新')
+        if retained:
+            stamp = ''
+        elif '系统缓存' in status:
+            stamp = '系统缓存 · 上报时间未知'
+        elif r.ok or r.level_label:
+            stamp = f'{time.strftime("%H:%M:%S")} 更新'
+        else:
+            stamp = '等待更新'
+        self.time_label.configure(text=stamp)
         for label in (self.lab_detail,self.lab_extra):
             if label.cget('text'):
                 label.pack(anchor='w',fill='x',pady=(0,5),before=self.separator)

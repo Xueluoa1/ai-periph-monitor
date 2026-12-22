@@ -42,7 +42,7 @@ class SharedTests(unittest.TestCase):
                 failed = s.merge_snapshot(first,incoming,200)
                 result = s.readings_from(failed)[0]
                 self.assertEqual((result.level,result.updated_at,result.stale),(level,100,True))
-                self.assertIn('上次电量',result.status)
+                self.assertEqual(result.status, '')
                 self.assertTrue(result.error)
 
     def test_recovery_updates_value_timestamp_and_status(self):
@@ -70,7 +70,31 @@ class SharedTests(unittest.TestCase):
     def test_repeated_failure_does_not_accumulate_status_labels(self):
         data=self.sample()
         for t in range(200,210): data=s.merge_snapshot(data,[reading(None)],t)
-        self.assertEqual(s.readings_from(data)[0].status.count('上次电量'),1)
+        result, = s.readings_from(data)
+        self.assertEqual((result.level, result.status, result.updated_at), (65, '', 100))
+
+    def test_scheduled_timeout_displays_only_percentage_until_recovery(self):
+        from tray_merge import taskbar_rows
+        original = reading(50, status='充电中', voltage_mv=3815, extra='电池电压 3815 mV')
+        scans = [[original], [reading(None, error='timeout')], [reading(49, status='放电中')]]
+        with patch.object(tc, 'load_config', return_value={'interval': 60}), \
+                patch.object(b, 'discover_and_read_all', side_effect=scans) as scan:
+            with patch.object(s.time, 'time', return_value=100):
+                s.collect()
+            with patch.object(s.time, 'time', return_value=160):
+                saved = s.collect()
+            with patch.object(s.time, 'time', return_value=220):
+                new, = s.readings_from(s.collect())
+        self.assertEqual(scan.call_count, 3)
+        row, = s.readings_from(saved)
+        self.assertEqual((row.level, row.stale, row.updated_at), (50, True, 100))
+        self.assertEqual((row.status, row.extra, row.detail, row.voltage_mv), ('', '', '', None))
+        self.assertEqual(saved['readings'][0]['voltage_mv'], 3815)
+        self.assertEqual((new.level, new.status, new.stale, new.updated_at), (49, '放电中', False, 220))
+        app = object.__new__(tray.TrayApp)
+        app.readings, app.cfg = [row], {'taskbar_show': True}
+        self.assertEqual(app._current_slots()[0][2:4], (50, ''))
+        self.assertEqual(taskbar_rows([row], app.cfg)[0].info, '')
 
     def test_disconnected_devices_are_removed_and_do_not_return_after_restart(self):
         first=s.merge_snapshot(self.sample(),[reading(),reading(80,key='BT:headset')],200)

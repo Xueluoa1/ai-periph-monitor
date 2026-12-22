@@ -50,6 +50,7 @@ class Reading:
     key: str = ""
     stale: bool = False
     level_label: str = ""
+    connection: str = ""
 
     @property
     def ok(self) -> bool:
@@ -97,6 +98,7 @@ def display_readings(discovered) -> list[Reading]:
             key=d.key,
             stale=d.stale,
             level_label=d.level_label,
+            connection=getattr(d, 'connection', ''),
         ))
     return out
 
@@ -700,11 +702,9 @@ def build_ui():
         sync_cards(readings)
         readings = [r for r in state['last_readings'] if r.key]
         ok = sum(1 for r in readings if r.ok or r.level_label)
-        retained = sum(1 for r in readings if (r.ok or r.level_label) and r.stale)
         total = len(readings)
         foot.configure(text=f"更新于 {time.strftime('%H:%M:%S')}   "
                             f"显示电量 {ok}/{total} 个设备"
-                            + (f" · {retained} 个保留上次电量" if retained else "")
                             + ("" if state["auto"] else "   （自动刷新已关闭）"))
         state["busy"] = False
         btn.configure(state="normal", text="立即刷新")

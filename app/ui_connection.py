@@ -16,6 +16,7 @@ class ConnectionBadge(tk.Frame):
     def __init__(self, parent):
         super().__init__(parent, bg=ui.PANEL)
         self.transport = None
+        self.connection = ''
         self.factor = ui.scale(parent)
         self.icon = tk.Canvas(self, width=round(18*self.factor), height=round(20*self.factor),
                               bg=ui.PANEL, highlightthickness=0)
@@ -23,16 +24,19 @@ class ConnectionBadge(tk.Frame):
         self.label = tk.Label(self, bg=ui.PANEL, font=('Microsoft YaHei UI',8), bd=0)
         self.label.pack(side='left')
 
-    def show(self, key):
+    def show(self, key, connection=''):
         self.key = key
         transport = transport_for_key(key)
-        if transport == self.transport:
+        if transport == self.transport and connection == self.connection:
             return
         self.transport = transport
+        self.connection = connection
         colors = connection_colors()
         self.icon.delete('all')
-        self.label.configure(text='' if transport=='unknown' else TRANSPORT_LABELS[transport],
-                             fg=colors[transport])
+        label = '' if transport == 'unknown' else TRANSPORT_LABELS[transport]
+        if transport == 'usb' and connection in ('HID', '2.4G'):
+            label = 'USB' if connection == 'HID' else '2.4G'
+        self.label.configure(text=label, fg=colors[transport])
         s=self.factor
         def line(*points):
             self.icon.create_line(*[p*s for p in points],fill=colors[transport],
@@ -49,4 +53,4 @@ class ConnectionBadge(tk.Frame):
 
     def refresh_theme(self):
         self.transport = None
-        self.show(getattr(self, 'key', ''))
+        self.show(getattr(self, 'key', ''), getattr(self, 'connection', ''))
