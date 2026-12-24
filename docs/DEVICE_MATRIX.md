@@ -54,6 +54,16 @@ v32 在上述 DPI 基础上接入下表独立通道的回报率，并扩展灯�
 
 ATK DPI 限373B、FF02:0002、17字节通道及四组已知CID/MID；X1 Ultra另限102F/101A/101B。64字节8K通道不因此开放DPI。怒喵本体颜色选择器尚不反解原始图案调色板，未添加颜色则保留原图案；它没有单独本体亮度控制。
 
+<a id="gpw1"></a>
+
+## 罗技 G PRO Wireless（GPW 一代）
+
+使用 LIGHTSPEED 接收器 `046D:C539` 的 `FF00:0002` 长报文接口，输入和输出各 20 字节，报告 ID 为 `0x11`。设备索引 1 的固件名称必须完整匹配 `G Pro Wireless Gaming Mouse`。自定义显示名称不参与协议匹配。
+
+12 月 22 日的日志显示，鼠标通过 HID++ 4.2 的 `0x1001` 上报 4125 mV 和放电状态，未提供 `0x1000` 或 `0x1004` 原生百分比。充电标志参考 [Linux HID++ 驱动](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-logitech-hidpp.c#L1298-L1343)。百分比参考 [Solaar 的 HID++ 电压曲线](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/hidpp20.py#L2106-L2141)按 5% 分档估算。样例显示约 95%，电池老化、充电和负载均会影响估算结果。星叙接口在 `level_label` 标出估算值，并保留 `voltage_mv`。
+
+日志还确认当前 DPI 1600、默认 DPI 800、回报率 1000 Hz 和两个灯区。仅凭灯区数量无法判断当前颜色或效果。可用选项取决于实时查询，板载模式下不会自动切换模式或接管灯光。设置写入仅做了模拟测试。
+
 ## 独立配置通道（v32 已扩展回报率与灯光）
 
 本表的回报率/灯光列已更新至 v32；范围依赖所列接口与有效回复。主界面的「确认修改」保存数值；只有通道支持时才显示切换档位的「应用」。

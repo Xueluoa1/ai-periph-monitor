@@ -410,7 +410,7 @@ def build_ui():
                     threshold = int(cfg.get("notify_threshold", 20))
                     last_r = [r for r in state.get("last_readings", []) if r.ok]
                     if last_r:
-                        devs = " | ".join(f"{r.title}：{r.level}%" + ('（系统缓存）' if '系统缓存' in r.status else '') for r in last_r)
+                        devs = " | ".join(f"{r.title}：{shared.level_text(r)}" + ('（系统缓存）' if '系统缓存' in r.status else '') for r in last_r)
                         body = f"当前在线外设：{devs}\n当电量 ≤{threshold}% 时将自动弹出低电量程序提醒。"
                     else:
                         body = f"低电量预警已启用（阈值 ≤{threshold}%）。"

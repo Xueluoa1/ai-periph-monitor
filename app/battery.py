@@ -30,6 +30,7 @@ import am_battery
 import gravastar_k1 as k1
 import wireless_battery as wireless
 import receiver_battery as receivers
+import logitech_gpw as gpw
 from hid_win import HidDevice, HidError, HidInterface, HidP_Feature, HidP_Input
 
 
@@ -516,12 +517,16 @@ def _hidpp_error(report: bytes) -> Optional[int]:
 def _hidpp_call(dev: HidDevice, rid: int, index: int, feature_index: int,
                 function: int, params: list, timeout_ms: int = 260,
                 total_len: Optional[int] = None) -> Optional[bytes]:
-    body = [rid, index, feature_index, ((function & 0x0F) << 4) | 0x01] + list(params)
+    # Match the C539 long-report transport used by the diagnostic tool. This
+    # helper also handles settings writes, so never resend a timed-out request.
+    c539 = rid == 0x11 and 'vid_046d&pid_c539' in str(getattr(dev, 'path', '')).lower()
+    software_id = 0x0A if c539 else 0x01
+    body = [rid, index, feature_index, ((function & 0x0F) << 4) | software_id] + list(params)
     length = total_len or (20 if rid == 0x11 else 7)
     body = (body + [0] * length)[:length]
     try:
         dev.drain()
-        dev.write_output(bytes(body))
+        dev.write_output(bytes(body), use_hidd=not c539)
     except HidError:
         return None
     deadline = time.monotonic() + timeout_ms / 1000.0
@@ -533,6 +538,8 @@ def _hidpp_call(dev: HidDevice, rid: int, index: int, feature_index: int,
                 and report[3] == feature_index and report[4] == body[3]):
             return report
         if report[0] != rid or report[1] != index or report[2] != feature_index:
+            continue
+        if c539 and len(report) != length:
             continue
         if report[3] != body[3]:
             continue
@@ -568,6 +575,8 @@ def _hidpp_get_device_name(dev: HidDevice, rid: int, index: int) -> str:
         if not chunk:
             break
         chars.extend(chunk)
+    if len(chars) < name_len:
+        return ""
     raw_name = bytes(chars[:name_len]).split(b"\x00", 1)[0]
     try:
         return raw_name.decode("utf-8", errors="ignore").strip()
@@ -578,6 +587,12 @@ def _hidpp_get_device_name(dev: HidDevice, rid: int, index: int) -> str:
 def strategy_logitech_hidpp(iface: HidInterface) -> Optional[BatteryResult]:
     if iface.vid != 0x046D or not iface.output_len:
         return None
+    if gpw.long_channel(iface):
+        try:
+            with HidDevice(iface.path, write=True) as dev:
+                return _logitech_probe_index(dev, iface, 0x11, 1)
+        except HidError as exc:
+            return BatteryResult(False, source='罗技 HID++', detail=str(exc))
     try:
         with HidDevice(iface.path, write=True) as dev:
             for rid in (0x11, 0x10):
@@ -637,16 +652,30 @@ def _logitech_probe_index(dev: HidDevice, iface: HidInterface, rid: int,
     fidx = _hidpp_feature_index(dev, rid, index, _FEATURE_BATTERY_VOLTAGE)
     if fidx:
         reply = _hidpp_call(dev, rid, index, fidx, 0x00, [])
-        if reply and _hidpp_error(reply) is None and len(reply) >= 6:
+        if reply and _hidpp_error(reply) is None and len(reply) >= 7:
             mv = (reply[4] << 8) | reply[5]
-            if 2000 <= mv <= 5000:
+            if 2500 <= mv <= 4500:
                 model_name = _hidpp_get_device_name(dev, rid, index)
+                status = gpw.voltage_status(reply[6])
+                if gpw.matches(iface, index, model_name) and rid == 0x11:
+                    level = gpw.estimate(mv)
+                    if level is None:
+                        return BatteryResult(False, source='罗技 HID++', detail='GPW 电压超出有效范围', raw=reply)
+                    if status == 'full':
+                        level = 100
+                    label = f'约 {level}%'
+                    return BatteryResult(
+                        True, level=level, voltage_mv=mv, status=status, raw=reply,
+                        source='罗技 HID++ 0x1001 · 电压估算',
+                        detail=f'GPW 一代 · {mv} mV · 电量{label}',
+                        extra={'model_name': gpw.NAME, 'connection': '2.4G', 'level_label': label})
                 return BatteryResult(
-                    ok=True, level=None, voltage_mv=mv, status="unknown",
+                    ok=True, level=None, voltage_mv=mv, status=status,
                     source="罗技 HID++ 2.0（0x1001 电池电压）",
                     detail=f"设备索引 {index}：电压 {mv} mV（该机型不直接给百分比）",
                     raw=reply,
-                    extra={"model_name": f"Logitech {model_name}" if model_name and not model_name.lower().startswith("logitech") else model_name},
+                    extra={"model_name": f"Logitech {model_name}" if model_name and not model_name.lower().startswith("logitech") else model_name,
+                           "level_label": f'{mv/1000:.2f}V'},
                 )
     return None
 
@@ -1438,6 +1467,9 @@ def _read_battery_unlocked(iface: HidInterface, listen_seconds: float = 3.0,
         return [peripheral.read(iface, BatteryResult)]
     if wireless.claims(iface):
         return [wireless.read(iface, BatteryResult)]
+    if gpw.long_channel(iface):
+        result = strategy_logitech_hidpp(iface)
+        return [result or BatteryResult(False, source='罗技 HID++', detail='接收器暂未返回有效电量')]
     steps = [
         ("标准 HID 电量字段", lambda: strategy_standard_battery_usage(iface)),
         ("ASUS ROG 无线协议", lambda: strategy_asus_rog(iface)),
@@ -1602,6 +1634,7 @@ PRESET_MODEL_OPTIONS: list[str] = [
     # 罗技 / 雷蛇 / 迈从
     "Logitech PRO X SUPERLIGHT 2 (GPW3)",
     "Logitech PRO X SUPERLIGHT (GPW2)",
+    gpw.NAME,
     "Razer Viper V3 Pro (毒蝰 V3 专业版)",
     "Razer DeathAdder V3 Pro (炼狱蝰蛇 V3 专业版)",
     "MCHOSE 迈从 A5 Ultra",
@@ -1803,6 +1836,10 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
     # Hyzen's vendor driver excludes its dongle while the cable is connected.
     if any((d.vid, d.pid) == (0x388D, 0x0024) for d in all_ifaces):
         candidates = [d for d in candidates if (d.vid, d.pid) != (0x388D, 0x0025)]
+    # Windows splits RID 10 and 11 into separate collections on C539.
+    # They share a key; a short-report timeout must not mask the working link.
+    if any(gpw.long_channel(d) for d in candidates):
+        candidates = [d for d in candidates if not gpw.receiver(d) or gpw.long_channel(d)]
     custom_models = _load_custom_models()
 
     readings: list[DiscoveredReading] = []
@@ -1886,6 +1923,8 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
                 sub = f'硬件 ID {iface.vid_pid} · USB 有线'
             elif key == OMNI_MOUSE_KEY:
                 transport = '2.4G'
+            elif key == gpw.KEY and res and res.extra.get('model_name') == gpw.NAME:
+                sub = f'鼠标 · LIGHTSPEED 接收器 {iface.vid_pid}'
             r_obj = DiscoveredReading(
                 key=key, title=title, subtitle=sub, is_headset=is_headset, connection=transport,
                 paired_vid_pid=paired_vp or ''
@@ -1923,6 +1962,7 @@ def discover_and_read_all(include_bt: bool = False, presence: Optional[dict] = N
         # Exact protocol routes stay terminal: never guess another OEM protocol.
         if ((iface.vid, iface.pid) == OMNI_ID or am_battery.supports_device(iface) or k1.claims(iface)
                 or receivers.profile_for(iface) or peripheral.profile_for(iface)
+                or gpw.receiver(iface)
                 or wireless.claims(iface) or jbl.claims(iface) or xm.claims(iface)
                 or is_unidentified_logged_receiver(iface)):
             continue

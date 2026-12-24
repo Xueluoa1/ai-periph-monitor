@@ -10,6 +10,18 @@ class TrayRow:
     level: int | None
     info: str = ''
     headset: bool = False
+    level_label: str = ''
+
+
+def tray_info(reading):
+    label = getattr(reading, 'level_label', '')
+    if reading.ok:
+        if label.startswith('约 '):
+            return ' · '.join(filter(None, (reading.status, '估算电量')))
+        return reading.status
+    if label:
+        return f'电池电压 {label}' if label.endswith('V') else f'电量档位：{label}（无百分比）'
+    return reading.error or '电量未知'
 
 
 def taskbar_rows(readings, cfg):
@@ -31,7 +43,7 @@ def taskbar_rows(readings, cfg):
             rows.append(TrayRow(key, name, None, '未连接'))
         else:
             rows.append(TrayRow(key, r.title, r.level if r.ok else None,
-                                r.status if r.ok else r.error or '电量未知', r.is_headset))
+                                tray_info(r), r.is_headset, getattr(r, 'level_label', '')))
     return rows
 
 

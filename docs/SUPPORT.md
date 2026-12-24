@@ -72,7 +72,8 @@
 | --- | --- | --- |
 | ASUS / ROG / TUF | 精确型号 DPI、回报率、部分灯区；有效协议回复时读电量 | 例如 Chakram/X、Gladius III、Keris/AimPoint/II Ace、Pugio II、Spatha X、Impact II Wireless、Harpe Ace/Mini、TUF M4；有线型号没有电池 |
 | ATK / VXE / VGN | 部分 Compx / Nordic 电量；精确型号 DPI、回报率 | 包括 X1 Ultra/Pro Max、F1 Ultimate 2.0、A9 Plus NearLink、R1 Pro Max、R1 星闪；共享接收器须进一步识别 |
-| Logitech 罗技 HID++ 2.0 | 电量或原生电压、当前 DPI、支持的回报率与灯区 | 由设备特性能力决定；电压不伪造百分比，部分灯区仅设置，板载模式限制见细表 |
+| 罗技 G PRO Wireless（GPW 一代） | 2.4G 电压、估算电量、充电状态、当前和默认 DPI、回报率、灯区能力 | 依据完整固件名识别。日志验证了读取，设置写入待实机验证。[适配详情](DEVICE_MATRIX.md#gpw1) |
+| Logitech 罗技 HID++ 2.0 | 电量或原生电压、当前 DPI、支持的回报率与灯区 | 由设备特性能力决定。仅上报电压的其他型号显示电压，部分灯区仅设置，板载模式限制见细表 |
 | Razer 雷蛇 | 适配表所列型号的 DPI、回报率；部分电量/灯光 | 按精确 PID 和报文确认；不是所有型号有 RGB，纯有线无电量 |
 | MCHOSE 迈从 | A5 Pro Max 等精确通道与目录型号配置 | 旧 A7/M7 电量通道不能直接套新型号设置协议；G7 共享身份需核实 |
 | LAMZU 兰族 | 已列 Atlantis 协议通道电量、DPI、回报率 | 共享 ID 不能直接区分 Atlantis/Thorn/Maya/Paro；分轴不同档位限制修改 |

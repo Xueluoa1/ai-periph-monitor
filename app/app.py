@@ -78,7 +78,7 @@ def cli_battery(listen: float = 3.0) -> None:
         attempts = bt.read_battery(d, listen_seconds=listen)
         best = bt.best_result(attempts)
         if best and best.ok:
-            level = f"{best.level}%" if best.level is not None else "未知"
+            level = best.extra.get('level_label') or (f"{best.level}%" if best.level is not None else "未知")
             print(f"[电量 {level}] {d.display_name} ({d.vid_pid}) "
                   f"{d.describe_usage()}  ← {best.source}")
             print(f"          {best.detail}")
@@ -640,6 +640,8 @@ def build_ui():
 
         # 优先尝试：厂商接口 → 有值能力表的接口 → 其它可读接口
         def rank(d: HidInterface):
+            if bt.gpw.long_channel(d):
+                return (-1, 0, 0)
             return (0 if d.is_vendor_page else 1,
                     0 if (d.num_feature_value_caps or d.num_input_value_caps) else 1,
                     1 if d.reserved else 0)
@@ -670,14 +672,15 @@ def build_ui():
             state["reading"] = False
             btn_read.configure(state="normal")
             if best and best.ok and best.level is not None:
-                lab_level.configure(text=f"{best.level}%")
+                level_text = best.extra.get('level_label') or f"{best.level}%"
+                lab_level.configure(text=level_text)
                 lab_status.configure(text=f"{best.status_text}   来源：{best.source}")
                 progress["value"] = best.level
                 sel = tree.selection()
                 if sel:
                     vals = list(tree.item(sel[0], "values"))
                     if len(vals) >= 4:
-                        vals[3] = f"{best.level}%"
+                        vals[3] = level_text
                         tree.item(sel[0], values=vals)
             elif best and best.ok:
                 lab_level.configure(text=best.extra.get('level_label') or "电压模式")

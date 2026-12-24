@@ -30,11 +30,11 @@ def run(*, quiet=False):
         for row in rows:
             if row.level is not None:
                 status = f' [{row.status}]' if row.status and row.status not in ('未知', '状态未知') else ''
-                print(f'{row.title} ({row.subtitle}): {row.level}%{status}   {row.detail}')
+                print(f'{row.title} ({row.subtitle}): {shared.level_text(row)}{status}   {row.detail}')
                 if row.extra:
                     print(f'    {row.extra}')
             elif row.level_label:
-                print(f'{row.title}: 电量档位 {row.level_label} · {row.detail}')
+                print(f'{row.title}: {row.level_label} · {row.detail}')
             else:
                 print(f'{row.title} ({row.subtitle}): 读取失败 —— {row.error}')
     except (OSError, ValueError):

@@ -263,6 +263,7 @@ class TrayApp:
         """返回 [(uID, title, level, status_or_err, headset, transport), ...]。"""
         from tray_pixels import transport_for_key
         from device_visibility import visible_readings, selected_keys
+        from tray_merge import tray_info
         if not self.cfg.get('taskbar_show', True):
             return []
         readings = visible_readings(self.readings, self.cfg, 'taskbar')
@@ -281,7 +282,7 @@ class TrayApp:
             if r.key not in self._device_uids:
                 self._device_uids[r.key] = len(self._device_uids) + 2
             idx = self._device_uids[r.key]
-            info = r.status if r.ok else (f'电量档位：{r.level_label}（无百分比）' if r.level_label else r.error or "未知")
+            info = tray_info(r)
             if r.ok and not getattr(r, 'stale', False) and getattr(r, 'updated_at', None):
                 if '系统缓存' not in info:
                     info = f"{info} · {time.strftime('%m-%d %H:%M:%S', time.localtime(r.updated_at))} 更新"
@@ -424,14 +425,14 @@ class TrayApp:
                 self.notified_stage[r.key] = 2
                 self.send_notification(
                     "外设电量紧急预警 (≤10%)",
-                    f"【{r.title}】剩余电量仅 {r.level}%{v_str}，即将耗尽断连，请立即连接充电！",
+                    f"【{r.title}】剩余电量仅 {shared.level_text(r)}{v_str}，即将耗尽断连，请立即连接充电！",
                     warning=True,
                 )
             elif r.level <= threshold and stage < 1:
                 self.notified_stage[r.key] = 1
                 self.send_notification(
                     f"外设低电量预警 (≤{threshold}%)",
-                    f"【{r.title}】当前电量为 {r.level}%{v_str}，已低于设定预警线 {threshold}%，请及时充电。",
+                    f"【{r.title}】当前电量为 {shared.level_text(r)}{v_str}，已低于设定预警线 {threshold}%，请及时充电。",
                     warning=True,
                 )
 
@@ -440,7 +441,7 @@ class TrayApp:
         from device_visibility import managed_readings
         threshold = int(self.cfg.get("notify_threshold", 20))
         ok_list = [
-            f"{r.title}：{r.level}%" + ('（系统缓存）' if '系统缓存' in r.status else '') + (f" ({r.voltage_mv}mV)" if r.voltage_mv else "")
+            f"{r.title}：{shared.level_text(r)}" + ('（系统缓存）' if '系统缓存' in r.status else '') + (f" ({r.voltage_mv}mV)" if r.voltage_mv else "")
             for r in managed_readings(self.readings, self.cfg) if r.ok
         ]
         if ok_list:

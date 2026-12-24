@@ -7,6 +7,7 @@ import tray_common as tc
 import ui_theme as ui
 from brand_icons import BrandIcon
 from ui_connection import ConnectionBadge, reading_color
+from shared_readings import level_text
 
 
 class DeviceCard:
@@ -70,7 +71,7 @@ class DeviceCard:
         status=r.status if r.status not in ('未知','状态未知') else ''
         retained = r.stale and (r.ok or bool(r.level_label))
         if r.ok:
-            self.lab_level.configure(text=f'{r.level}%',foreground=reading_color(r.level,r.key))
+            self.lab_level.configure(text=level_text(r),foreground=reading_color(r.level,r.key))
             caption = status or ('电量偏低' if r.level <= 10 else '已连接')
             self.lab_status.configure(text='' if retained else caption,
                                       foreground=ui.YELLOW if '休眠' in status else reading_color(r.level,r.key))
@@ -78,7 +79,8 @@ class DeviceCard:
             self.lab_extra.configure(text=r.extra)
         elif r.level_label:
             self.lab_level.configure(text=r.level_label,foreground=ui.FG)
-            self.lab_status.configure(text='' if retained else '电量档位',foreground=ui.MUTED)
+            kind = '电池电压' if r.level_label.endswith('V') else '电量档位'
+            self.lab_status.configure(text='' if retained else kind,foreground=ui.MUTED)
             self.lab_detail.configure(text=r.detail)
             self.lab_extra.configure(text=r.extra)
         else:

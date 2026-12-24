@@ -447,7 +447,7 @@ def run_widget() -> int:
         metrics = tkfont.Font(root=root, font=percent_font)
         # Reserve enough room for 100% plus charging; digit-count changes must
         # not resize the name column or make the widget jump.
-        percent_box = tk.Frame(top, bg=CARD_BG, width=metrics.measure("100%⚡")+4,
+        percent_box = tk.Frame(top, bg=CARD_BG, width=metrics.measure("≈100%⚡")+4,
                                height=metrics.metrics("linespace")+4)
         percent_box.pack(side="right", padx=(6, 0), before=glyph)
         percent_box.pack_propagate(False)
@@ -507,7 +507,7 @@ def run_widget() -> int:
                 from ui_connection import reading_color
                 color = reading_color(reading.level, getattr(reading, 'key', ''))
                 bolt = "⚡" if reading.ok and "充电" in (reading.status or "") else ""
-                percent = f"{reading.level}%{bolt}" if reading.ok else reading.level_label or "--"
+                percent = shared.level_text(reading).replace('约 ', '≈') + bolt
                 parts = []
                 if reading.ok:
                     if reading.status and reading.status not in ("未知", "状态未知"):
@@ -515,7 +515,7 @@ def run_widget() -> int:
                     if reading.voltage_mv:
                         parts.append(f"{reading.voltage_mv}mV")
                 elif reading.level_label:
-                    parts.append('电量档位 · 无百分比')
+                    parts.append('电池电压' if reading.level_label.endswith('V') else '电量档位 · 无百分比')
                 else:
                     parts.append(reading.error[:18] if reading.error else "未连接")
                 sub = '' if reading.stale else (' · '.join(parts) or '在线')

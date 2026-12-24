@@ -10,6 +10,7 @@ import threading
 import time
 
 from tray_merge import popup_position
+from shared_readings import level_text
 
 USER32 = ctypes.WinDLL('user32', use_last_error=True)
 USER32.GetParent.argtypes = [wintypes.HWND]
@@ -110,9 +111,9 @@ class HoverPanel:
             tk.Label(row, text=item.title, font=('Microsoft YaHei UI', 8),
                      bg=ui.PANEL, fg=ui.FG, anchor='w', justify='left',
                      wraplength=round(165 * self.factor)).grid(row=0, column=1, sticky='ew')
-            tk.Label(row, text=f'{item.level}%' if item.level is not None else '--',
+            tk.Label(row, text=level_text(item).replace('约 ', '≈'),
                      font=('Segoe UI', 10, 'bold'), bg=ui.PANEL,
-                     fg=reading_color(item.level, item.key), anchor='e', width=5
+                     fg=reading_color(item.level, item.key), anchor='e', width=6 if getattr(item, 'level_label', '') else 5
                      ).grid(row=0, column=2, padx=(5, 0), sticky='e')
         self.root.update_idletasks()
 

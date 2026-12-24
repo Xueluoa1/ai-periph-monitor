@@ -30,6 +30,11 @@ def empty_snapshot():
     return dict(revision='', scanned_at=0, readings=[])
 
 
+def level_text(row):
+    """Keep explicit estimates and non-percentage readings intact."""
+    return getattr(row, 'level_label', '') or (f'{row.level}%' if row.level is not None else '--')
+
+
 def due(snapshot=None):
     snapshot = load_snapshot() if snapshot is None else snapshot
     age = time.time() - snapshot['scanned_at']
@@ -151,7 +156,9 @@ def merge_snapshot(previous, incoming, now, error='', presence=None):
             # Custom model names can change while a mouse is asleep.
             if reading.title == battery.peripheral.mk.GENERIC:
                 cached['error'] = '键盘暂未回复，等待下次更新'
-            else:
+            elif not (reading.key == battery.gpw.KEY and
+                      reading.title == battery.KNOWN_DEVICE_MODELS[battery.gpw.RECEIVER]):
+                # A sleeping C539 mouse cannot return its firmware name.
                 cached['title'] = reading.title
         elif valid:
             old[reading.key] = asdict(replace(reading, stale=True))

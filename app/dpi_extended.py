@@ -11,6 +11,7 @@ import rog_dpi_models as rog
 import dpi_more as more
 import dpi_hecate as hecate
 import dpi_pulsar as pulsar
+import logitech_gpw as gpw
 
 AJAZZ = {0x2157:('NJ07',12800),0x2158:('NJ08',12800),
          0x2167:('NJ07 MC',24000),0x2168:('NJ08 MC',24000),
@@ -29,6 +30,7 @@ def family(d):
     if d.vid==0x3367 and d.pid in (*EGG,0x1970) and (d.usage_page,d.usage)==(0xFF01,2) and d.feature_len==1041:return 'egg'
     if d.vid in (0xA8A4,0xA8A5) and d.pid in AJAZZ and (d.usage_page,d.usage,d.output_len)==(0xFF01,0x10,64) and d.input_len>=64:return 'ajazz'
     if (d.vid,d.pid,d.usage_page,d.output_len,d.input_len)==(0x36A7,0xA887,0xFF1C,64,64):return 'wl4k'
+    if gpw.receiver(d):return 'logitech' if gpw.long_channel(d) else ''
     if d.vid==0x046D and d.usage_page>=0xFF00 and d.output_len>=20 and d.input_len>=20:return 'logitech'
     return ''
 
@@ -49,11 +51,12 @@ def discover(ifaces,paired=None):
             # Resolve receiver slots independently; a keyboard never becomes a DPI device.
             try:
                 with hw.HidDevice(d.path,write=True) as dev:
-                    for index in (255,1,2,3,4,5,6):
+                    for index in ((1,) if gpw.long_channel(d) else (255,1,2,3,4,5,6)):
                         feature,fi=logitech_feature(dev,index)
                         if not fi:continue
                         import battery
                         name=battery._hidpp_get_device_name(dev,0x11,index) or 'Logitech HID++ 鼠标'
+                        if gpw.matches(d,index,name):name=gpw.NAME
                         found.append(Mouse(d.path,name,d.vid_pid,'dpi',(d.vid,d.pid,index,feature,fi),interface=d))
                         if index==255:break
                 seen.add(group)
@@ -279,6 +282,9 @@ def logitech_read(dev,mouse):
     ident=(*mouse.identity,bytes(unit[:13]),pf or 0,mode)
     base=pc.State(mouse,mouse.name,None,(),0,ident)
     note='只调整当前 DPI，不改写板载档位表；断电后的保留行为由固件决定。'
+    if fid == 0x2201 and len(raw) >= 5:
+        default = int.from_bytes(raw[3:5], 'big')
+        if default in options:note = f'设备默认 DPI 为 {default}。' + note
     if mode==1 and index!=255:note+=' 当前为板载模式；请先在原厂软件切换到软件控制模式后重新读取。'
     return Config(base,'logitech',((x,y),),0,min(options),max(options),1,raw,options=options,note=note,can_activate=False)
 
