@@ -21,9 +21,16 @@ from input_test import InputSession, u, imm
 
 class NavigationButton(ttk.Button):
     def __init__(self,parent,text,icon,active=False):
+        self._badge = False
         self.icon=icon
         super().__init__(parent,text=text,compound='top',style='NavActive.TButton' if active else 'Nav.TButton')
         self.refresh_theme()
+
+    def set_badge(self, visible: bool):
+        visible = bool(visible)
+        if self._badge != visible:
+            self._badge = visible
+            self.refresh_theme()
 
     def select(self,active):
         self.configure(style='NavActive.TButton' if active else 'Nav.TButton')
@@ -42,6 +49,7 @@ class NavigationButton(ttk.Button):
         n=round(20*ui.scale(self))
         image=tk.PhotoImage(master=self,width=n,height=n)
         f=tuple(int(fg[i:i+2],16) for i in (1,3,5));b=tuple(int(bg[i:i+2],16) for i in (1,3,5))
+        red = tuple(int(ui.RED[i:i+2], 16) for i in (1, 3, 5))
         segments=[(a,z) for path in paths for a,z in zip(path,path[1:])]
         rows=[]
         for y in range(n):
@@ -53,7 +61,11 @@ class NavigationButton(ttk.Button):
                     t=max(0,min(1,((px-ax)*(bx-ax)+(py-ay)*(by-ay))/max(.001,(bx-ax)**2+(by-ay)**2)))
                     distance=min(distance,math.hypot(px-ax-t*(bx-ax),py-ay-t*(by-ay)))
                 alpha=max(0,min(1,(1.2-distance)*n/24))
-                row.append('#%02x%02x%02x'%tuple(round(b[i]+(f[i]-b[i])*alpha) for i in range(3)))
+                pixel = [b[i] + (f[i]-b[i])*alpha for i in range(3)]
+                if self._badge:
+                    coverage = max(0, min(1, .5 + (2.8 - math.hypot(px-19.5, py-4.5))*n/24))
+                    pixel = [c + (r-c)*coverage for c, r in zip(pixel, red)]
+                row.append('#%02x%02x%02x' % tuple(map(round, pixel)))
             rows.append('{'+ ' '.join(row)+'}')
         image.put(' '.join(rows));self._image=image;self.configure(image=image)
 

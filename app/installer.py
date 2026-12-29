@@ -38,7 +38,7 @@ PUBLISHER = "雪落a"
 SHORTCUT_NAME = "无线外设电量监视器.lnk"
 UNINSTALL_REG_KEY = rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}"
 
-SOURCE_ASSET_FILES = ("app_icon.ico", "app_icon.png", "THIRD_PARTY_NOTICES.txt")
+SOURCE_ASSET_FILES = ("app_icon.ico", "app_icon.png", "THIRD_PARTY_NOTICES.txt", "devices.json")
 SOURCE_ASSET_DIRS = ("brand_assets", "fonts")
 
 OPTIONAL_FILES = [
@@ -66,6 +66,9 @@ def source_install_files(source_dir: str) -> list[Path]:
 def copy_source_distribution(source_dir: str, destination_dir: str) -> list[str]:
     """Copy runtime code and its assets without touching Windows integration."""
     files = source_install_files(source_dir)
+    redaction = Path(source_dir).parent / "tools" / "peripheral_diagnostic" / "redaction.py"
+    if redaction.is_file():
+        files = [path for path in files if path.name != redaction.name] + [redaction]
     copied = []
     for path in files:
         destination = Path(destination_dir) / path.name
@@ -112,7 +115,7 @@ def is_installed() -> bool:
         return os.path.isfile(os.path.join(install_dir(), "my_devices.py"))
 
 
-USER_FILES = {"tray_config.json", "protocols_user.json"}
+USER_FILES = {"tray_config.json", "protocols_user.json", "devices.json"}
 
 
 def stop_background_apps():

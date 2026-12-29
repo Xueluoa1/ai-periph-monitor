@@ -43,6 +43,7 @@ import battery as bt
 import darkrim_proto as drp
 import win_icon
 import win_toast
+import device_library
 import tray_common as tc
 
 BASE_DIR = tc.BASE_DIR
@@ -212,6 +213,7 @@ KERNEL32.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL,
 class TrayApp:
     def __init__(self, debug: bool = False):
         self.debug = debug
+        self.library_signature = device_library.library_signature()
         self.cfg = tc.load_config()
         self.hwnd: Optional[int] = None
         self.wndproc_ref = None
@@ -484,8 +486,17 @@ class TrayApp:
             # 用户修改了预警阈值或重新开启了通知，立刻按新阈值重评一次当前电量
             self.notified_stage.clear()
             self.check_low_battery_alerts()
-        if changed_models:
-            self.refresh_now()
+        new_sig = device_library.library_signature()
+        previous = getattr(self, "library_signature", None)
+        if previous is not None and new_sig != previous:
+            device_library.reload_runtime_tables()
+            self.log("设备库已热重载，正在重新扫描")
+            self.library_signature = new_sig
+            self.refresh_now(force=True)
+        else:
+            self.library_signature = new_sig
+            if changed_models:
+                self.refresh_now()
 
         # 同步桌面挂件启停状态
         tc.sync_widget_state(self.cfg)
@@ -497,6 +508,8 @@ class TrayApp:
             self.log(f"开机自启实际为 {actual}，已同步到配置（未改动系统设置）")
 
     def refresh_now(self, force=True) -> None:
+        if self.busy and force:
+            self.pending_refresh = True
         if self.busy or not self.hwnd:
             return
         self.busy = True
@@ -519,6 +532,10 @@ class TrayApp:
         self.log(f"刷新完成：{summary}")
         self.update_icons()
         self.check_low_battery_alerts()
+
+        if getattr(self, "pending_refresh", False):
+            self.pending_refresh = False
+            self.refresh_now(force=True)
 
     def adopt_snapshot(self):
         snapshot = shared.load_snapshot()

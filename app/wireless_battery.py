@@ -32,6 +32,25 @@ VAXEE_IDS = {0x1001, 0x1002, 0x1003, 0x1004, 0x1005, 0x1006, 0x1007,
 ENDGAME_IDS = {0x1970, 0x1968, 0x1972, 0x1982, 0x1984}
 # Shared CompX IDs are deliberately not assigned a marketing model name.
 PULSAR_IDS = {0x5406, 0x3414}
+
+
+def reload_from_library(user_dir=None):
+    import device_library
+    data = device_library.load_library(user_dir=user_dir)
+    models = device_library.get_wireless_models(data)
+    for table, key in ((PAGE_MODELS, "page_models"), (VAXEE_IDS, "vaxee_ids"),
+                       (ENDGAME_IDS, "endgame_ids"), (PULSAR_IDS, "pulsar_ids")):
+        table.clear()
+        table.update(models[key])
+
+
+# 旧版打包或隔离测试缺少设备库时保留上方原始表。
+try:
+    reload_from_library()
+except (ImportError, OSError, ValueError):
+    pass
+
+
 SORA_4K_RECEIVER = (0x3554, 0xF51B)
 SORA_4K_CABLE = (0x3554, 0xF51A)
 SORA_4K_NAME = 'Ninjutso Sora 4K 鼠标接收器'

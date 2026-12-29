@@ -16,13 +16,17 @@
 """
 from __future__ import annotations
 
+if __package__:
+    from .redaction import extract_mi_col, redact_username
+else:
+    from redaction import extract_mi_col, redact_username
+
 import argparse
 import ctypes
 import hashlib
 import tempfile
 from dataclasses import asdict
 from datetime import datetime, timezone
-import getpass
 import json
 import os
 from pathlib import Path
@@ -78,24 +82,6 @@ class JsonlWriter:
             self._fh.close()
         except Exception:
             pass
-
-
-def redact_username(text: str) -> str:
-    if not text:
-        return text
-    try:
-        user = getpass.getuser()
-        if user:
-            text = re.sub(re.escape(user), "<USER>", text, flags=re.IGNORECASE)
-    except Exception:
-        pass
-    return text
-
-
-def extract_mi_col(path: str) -> tuple[str, str]:
-    m_mi = re.search(r"mi_([0-9a-fA-F]{2})", path, re.IGNORECASE)
-    m_col = re.search(r"col([0-9a-fA-F]{2})", path, re.IGNORECASE)
-    return (m_mi.group(1).lower() if m_mi else "", m_col.group(1).lower() if m_col else "")
 
 
 def load_pnp_info(vids: set[int]) -> list[dict]:

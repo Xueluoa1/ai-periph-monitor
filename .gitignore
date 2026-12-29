@@ -26,3 +26,7 @@ tray_pid.txt
 *.key
 .DS_Store
 Thumbs.db
+# Local release packaging / R2 staging
+发布成品/
+r2-release/
+

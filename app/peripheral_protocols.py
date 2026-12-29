@@ -79,6 +79,22 @@ for _pid in (0xFEF8, 0xFEF9, 0xFEFA, 0xFEFC, 0xFEFD, 0xFEFE):
     CATALOG[0x0C45, _pid] = Profile('aula', _model)
 
 
+def reload_from_library(user_dir=None):
+    import device_library
+    data = device_library.load_library(user_dir=user_dir)
+    entries = device_library.get_peripheral_catalog(data, only_supported=True)
+    profiles = {key: Profile(protocol, name) for key, (name, protocol) in entries.items()}
+    CATALOG.clear()
+    CATALOG.update(profiles)
+
+
+# 旧版打包或隔离测试缺少设备库时保留上方原始表。
+try:
+    reload_from_library()
+except (ImportError, OSError, ValueError):
+    pass
+
+
 def profile_for(iface):
     if machenike_m7.is_original_sora(iface):
         return Profile('machenike_m7', machenike_m7.SORA_NAME)

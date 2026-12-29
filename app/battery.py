@@ -235,6 +235,19 @@ BUILTIN_PROTOCOLS: list[ProtocolSpec] = [
 ]
 
 
+def reload_from_library(user_dir=None):
+    import device_library
+    data = device_library.load_library(user_dir=user_dir)
+    BUILTIN_PROTOCOLS[:] = [ProtocolSpec(**spec) for spec in device_library.get_builtin_protocol_dicts(data)]
+
+
+# 旧版打包或隔离测试缺少设备库时保留上方原始表。
+try:
+    reload_from_library()
+except (ImportError, OSError, ValueError):
+    pass
+
+
 def load_user_protocols() -> list[ProtocolSpec]:
     """读取用户通过“手动标定”保存的协议。"""
     if not os.path.exists(USER_PROTOCOL_FILE):

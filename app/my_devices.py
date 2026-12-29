@@ -27,6 +27,10 @@ from dataclasses import dataclass
 from typing import Optional
 
 import hid_win as hw
+import diagnostics
+import app_version
+import device_library
+import update_checker
 import battery as bt
 import shared_readings as shared
 import darkrim_proto as drp
@@ -143,6 +147,134 @@ from device_visibility import selection_caption, managed_readings
 from ui_device_manager import DeviceManager
 from ui_device_selection import open_device_selection
 BG, PANEL, PANEL2, FG, MUTED = ui.BG, ui.PANEL, ui.RAISED, ui.FG, ui.MUTED
+
+
+def _maintenance_controls(root, ttk, setting, settings_button, results, notify,
+                          on_library_updated=None):
+    def submit(kind, operation):
+        def worker():
+            try:
+                result = operation()
+            except Exception:
+                if kind == "silent_update":
+                    return
+                result = {"ok": False, "error": "请求失败，请稍后重试"}
+            results.put((kind, result))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def library_warning(result):
+        if result.get("warning"):
+            return result["warning"]
+        if result.get("requires_app_update"):
+            return result.get("error") or "复杂私有协议无法通过设备库热更新直接添加，请点击「检查更新」升级主程序"
+        return ""
+
+    def library_status(warning=""):
+        try:
+            status = device_library.get_library_status()
+        except (OSError, ValueError, RecursionError):
+            return "无法读取设备库，请检查安装文件"
+        source = {"builtin": "内置", "user": "已更新", "builtin_fallback": "内置回退"}[status["source"]]
+        hint = f"当前版本 {status['library_version']}（{source}） · 更新时间 {status['updated_at']}"
+
+        warning = warning or library_warning(status)
+        return hint + ("\n" + warning if warning else "")
+
+    def update_library():
+        library_button.configure(state="disabled", text="正在更新…")
+        submit("library_update", device_library.update_device_library)
+
+    def check():
+        check_button.configure(state="disabled", text="检查中…")
+        submit("update_check", update_checker.check_for_updates)
+
+    def download():
+        if download_url and not update_checker.open_download_page(download_url):
+            notify("无法打开下载页面，请检查默认浏览器设置", 8)
+
+    library_row = setting("设备库", library_status())
+    library_button = ttk.Button(library_row, text="更新设备库", command=update_library)
+    library_button.pack(side="right")
+    current = app_version.VERSION
+    default_hint = f"当前版本 v{current}"
+    update_row = setting("检查更新", default_hint)
+    check_button = ttk.Button(update_row, text="检查更新", command=check)
+    check_button.pack(side="right")
+    download_button = ttk.Button(update_row, text="前往下载", command=download)
+    download_button.pack_forget()
+    download_url = None
+
+    def show_update(info):
+        nonlocal download_url
+        latest = info["latest_version"].lstrip("vV")
+        notes = info.get("app_notes", "").strip()
+        hint = f"当前 v{current} · 最新 v{latest}"
+        update_row.hint_label.configure(text=hint + ("\n" + notes if notes else ""))
+        download_url = info.get("download_url")
+        try:
+            update_checker._validate_url(download_url)
+        except ValueError:
+            download_url = None
+            download_button.pack_forget()
+        else:
+            download_button.pack(side="right", padx=6)
+
+    def show_current():
+        nonlocal download_url
+        download_url = None
+        download_button.pack_forget()
+        update_row.hint_label.configure(text=default_hint + "（已是最新）")
+
+    def restore_cached():
+        info = update_checker.get_cached_update_info()
+        if info and update_checker.is_newer_version(info["latest_version"], current):
+            show_update(info)
+
+    settings_button.set_badge(update_checker.has_update_badge())
+    restore_cached()
+
+    def start_silent_update_check():
+        if root.winfo_exists():
+            submit("silent_update", update_checker.silent_check_for_updates)
+
+    root.after(1500, start_silent_update_check)
+
+    def handle_result(kind, payload):
+        if kind == "silent_update":
+            settings_button.set_badge(bool(payload.get("show_badge")))
+            if payload.get("show_badge"):
+                restore_cached()
+            elif payload.get("ok"):
+                show_current()
+        elif kind == "library_update":
+            library_button.configure(state="normal", text="更新设备库")
+            warning = library_warning(payload)
+            if payload["ok"] or warning:
+                library_row.hint_label.configure(text=library_status(warning))
+            if payload["ok"]:
+                message = payload["message"]
+                if payload.get("updated") and on_library_updated is not None:
+                    on_library_updated()
+            else:
+                message = f"设备库更新失败：{payload['error']}"
+            if warning and warning not in message:
+                message += "；" + warning
+            notify(message, 12 if warning else 10)
+        elif kind == "update_check":
+            check_button.configure(state="normal", text="检查更新")
+            if not payload["ok"]:
+                notify(payload["error"], 8)
+                return
+            settings_button.set_badge(payload["has_update"])
+            if payload["has_update"]:
+                show_update(payload)
+                notify(payload["message"], 10)
+            else:
+                show_current()
+                notify(payload["message"], 8)
+
+    return handle_result
 
 
 def build_ui():
@@ -525,6 +657,7 @@ def build_ui():
         ttk.Label(text, text=label).pack(anchor="w")
         if hint:
             hint_label = ttk.Label(text, text=hint, style="Muted.TLabel", wraplength=170, justify='left')
+            row.hint_label = hint_label
             hint_label.pack(anchor="w", pady=(3, 0))
             text.bind('<Configure>', lambda e: hint_label.configure(wraplength=max(90,e.width)))
         ttk.Separator(setbar).pack(fill="x")
@@ -615,7 +748,35 @@ def build_ui():
     setting_switch("启用提醒", v_notify, on_notify_toggle)
     choice("提醒阈值", v_thresh, [label for _, label in tc.THRESHOLD_CHOICES], on_threshold)
     ttk.Button(setting("程序通知"), text="测试通知", command=on_test_notify).pack(side="right")
+    def export_diagnostics():
+        diagnostic_button.configure(state="disabled", text="正在导出…")
+
+        def work():
+            try:
+                res = diagnostics.export_diagnostic_report()
+                results.put(("diagnostic_export", (res, "")))
+            except PermissionError:
+                results.put(("diagnostic_export", (None, "无法写入诊断目录，请检查文件夹权限")))
+            except Exception:
+                results.put(("diagnostic_export", (None, "请检查磁盘空间和程序文件是否完整")))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def feedback():
+        if not diagnostics.open_github_feedback():
+            notify("无法打开 GitHub，请检查默认浏览器设置", 8)
+
     group("高级与维护")
+    diagnostic_row = setting("诊断与反馈", "遇到设备不支持时，一键导出脱敏诊断包发送给作者排查")
+    ttk.Button(diagnostic_row, text="去 GitHub 反馈", command=feedback).pack(side="right")
+    diagnostic_button = ttk.Button(diagnostic_row, text="导出诊断报告", command=export_diagnostics)
+    diagnostic_button.pack(side="right", padx=6)
+    def on_library_updated():
+        tc.post_to_tray(tc.MSG_RELOAD)
+        refresh(force=True)
+
+    handle_maintenance = _maintenance_controls(
+        root, ttk, setting, settings_button, results, notify, on_library_updated=on_library_updated)
     ttk.Button(setting("协议调试器", "保留原有 HID 读取与手动标定工具"), text="打开", command=on_open_debugger).pack(side="right")
     btn_tray = ttk.Button(setting("后台进程"), text="退出托盘与挂件", command=on_tray_toggle)
     btn_tray.pack(side="right")
@@ -699,6 +860,17 @@ def build_ui():
 
     # ---- 刷新逻辑 ----
     def apply(readings: list[Reading]):
+        previous = {r.key: r.title for r in state.get("raw_readings", []) if r.key}
+        current = {r.key: r.title for r in readings if r.key}
+        if "raw_readings" in state:
+            for key in current.keys() - previous.keys():
+                diagnostics.record_event("plug", "设备接入", device=current[key])
+            for key in previous.keys() - current.keys():
+                diagnostics.record_event("unplug", "设备移除", device=previous[key])
+        for reading in readings:
+            if reading.error:
+                diagnostics.record_event("read_failure", "读取失败", device=reading.title)
+        diagnostics.record_event("scan", "扫描完成", count=len(current))
         sync_cards(readings)
         readings = [r for r in state['last_readings'] if r.key]
         ok = sum(1 for r in readings if r.ok or r.level_label)
@@ -719,6 +891,8 @@ def build_ui():
 
     def refresh(force=True):
         if state["busy"]:
+            if force:
+                state["pending_refresh"] = True
             return
         state["busy"] = True
         btn.configure(state="disabled", text="正在刷新…")
@@ -751,6 +925,22 @@ def build_ui():
                     snapshot = shared.load_snapshot()
                     state['shared_revision'] = snapshot['revision']
                     apply(display_readings(shared.readings_from(snapshot)) if snapshot['revision'] else payload)
+                    if state.pop("pending_refresh", False):
+                        refresh(force=True)
+                elif kind in ("library_update", "update_check", "silent_update"):
+                    handle_maintenance(kind, payload)
+                elif kind == "diagnostic_export":
+                    diagnostic_button.configure(state="normal", text="导出诊断报告")
+                    res, error = payload
+                    if error:
+                        notify(f"诊断导出失败：{error}", 10)
+                    else:
+                        path = res["path"]
+                        opened = diagnostics.open_report_folder(path)
+                        message = f"已导出 {path.name}" + ("" if opened else "（无法打开所在目录）")
+                        if res["report"].get("hot_update_warning"):
+                            message += "。疑似复杂私有协议，设备库无法直接添加，请将诊断包发给作者并关注主程序更新。"
+                        notify(message, 12)
                 elif kind == "tray":
                     tray_done(payload)
                 elif kind == "links":

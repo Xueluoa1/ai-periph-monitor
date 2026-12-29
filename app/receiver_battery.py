@@ -139,6 +139,22 @@ _add(0x33E4, 'gw_old', {
 })
 
 
+def reload_from_library(user_dir=None):
+    import device_library
+    data = device_library.load_library(user_dir=user_dir)
+    entries = device_library.get_receiver_catalog(data, only_supported=True)
+    profiles = {key: Profile(name, protocol) for key, (name, protocol) in entries.items()}
+    CATALOG.clear()
+    CATALOG.update(profiles)
+
+
+# 旧版打包或隔离测试缺少设备库时保留上方原始表。
+try:
+    reload_from_library()
+except (ImportError, OSError, ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Reading:
     level: int | None
